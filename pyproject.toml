@@ -12,7 +12,7 @@ license = { text = "MIT" }
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/idnn-productions/comfy-ui-agentic-storyboard"
+Homepage = "https://github.com/directed-games/comfy-ui-agentic-storyboard"
 
 [project.scripts]
 storyboard = "storyboard.cli:main"
