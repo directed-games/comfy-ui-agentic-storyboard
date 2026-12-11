@@ -18,26 +18,73 @@ KINDS = ("story", "music")
 LANES = ("A", "B", "C", "D", "E")   # A dialogue, B character in a moving world, C cinematic, D photo, E music video
 MOTIONS = ("dialogue", "ambient", "action", "music")
 WORKFLOW_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
+PARAM_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 VOICE_ID_RE = re.compile(r"^[A-Za-z0-9]{1,64}$")
 FRAME_STYLES = ("sketch", "photo")
 STATUSES = ["draft", "frames", "approved", "rendered", "picked"]
 HISTORY_KEEP = 100
 TRASH = "_trash"
+WORKFLOWS_REPO_NAME = "comfy-ui-ai-video-3d-workflows"
+DEFAULT_WORKFLOWS_DIR = Path("C:/Users/Public/Documents/Github") / WORKFLOWS_REPO_NAME
+
+
+def _has_video_manifest(path):
+    p = Path(path)
+    mf = p / "pipeline.json"
+    if not mf.is_file():
+        return False
+    try:
+        data = json.loads(mf.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    video = data.get("video")
+    return isinstance(video, dict) and isinstance(video.get("workflows"), dict)
+
+
+def discover_workflows_dir(root):
+    """Auto-discover comfy-ui-ai-video-3d-workflows containing pipeline.json with a 'video' catalog."""
+    pkg_sibling = Path(__file__).resolve().parent.parent.parent / WORKFLOWS_REPO_NAME
+    candidates = [
+        Path(root) / WORKFLOWS_REPO_NAME,
+        Path(root).parent / WORKFLOWS_REPO_NAME,
+        pkg_sibling,
+        DEFAULT_WORKFLOWS_DIR,
+    ]
+    seen = set()
+    for c in candidates:
+        try:
+            rc = c.resolve()
+        except OSError:
+            continue
+        if rc in seen:
+            continue
+        seen.add(rc)
+        if _has_video_manifest(rc):
+            return rc
+    return None
 
 
 @dataclass
 class Config:
     root: Path         # base for the relative file paths stored in boards (often ComfyUI's input/output parent)
     boards: Path       # where board folders live; must be inside root
-    comfy_url: str     # ComfyUI server, used by `frames`
+    comfy_url: str     # ComfyUI server, used by `frames` and `render`
+    workflows_dir: Path | None = None  # comfy-ui-ai-video-3d-workflows folder (pipeline.json + workflows/api/)
 
     @classmethod
-    def from_env(cls, root=None, boards=None, comfy_url=None):
+    def from_env(cls, root=None, boards=None, comfy_url=None, workflows_dir=None):
         r = Path(root or os.environ.get("STORYBOARD_ROOT") or Path.cwd()).resolve()
         b = Path(boards or os.environ.get("STORYBOARD_BOARDS") or r / "storyboards").resolve()
         if not b.is_relative_to(r):
             raise SystemExit(f"boards directory {b} must be inside root {r}")
-        return cls(r, b, (comfy_url or os.environ.get("COMFY_URL") or "http://127.0.0.1:8188").rstrip("/"))
+        wf_arg = workflows_dir if workflows_dir is not None else os.environ.get("STORYBOARD_WORKFLOWS")
+        if wf_arg == "" or wf_arg is False:
+            wf = None
+        elif wf_arg:
+            wf = Path(wf_arg).resolve()
+        else:
+            wf = discover_workflows_dir(r)
+        return cls(r, b, (comfy_url or os.environ.get("COMFY_URL") or "http://127.0.0.1:8188").rstrip("/"), wf)
 
     def board_dir(self, name):
         return self.boards / name
@@ -78,6 +125,10 @@ def validate(board):
         raise ValueError(f"kind must be one of {KINDS}")
     if board.get("frame_style", "sketch") not in FRAME_STYLES:
         raise ValueError(f"frame_style must be one of {FRAME_STYLES}")
+    if "magic_prompt" in board and not isinstance(board["magic_prompt"], bool):
+        raise ValueError("magic_prompt must be true or false")
+    if "reel" in board and not isinstance(board["reel"], str):
+        raise ValueError("reel must be a path string")
     audio = board.get("audio")
     if audio is not None:
         if not isinstance(audio, dict) or not isinstance(audio.get("file", ""), str):
@@ -119,9 +170,35 @@ def validate(board):
             raise ValueError(f"shot {sid}: versions must be a list of {{path, model, seed, from, note, slot}}")
         if "frame_model" in sh and not isinstance(sh["frame_model"], str):
             raise ValueError(f"shot {sid}: frame_model must be a model id")
+        if "magic_prompt" in sh and not isinstance(sh["magic_prompt"], bool):
+            raise ValueError(f"shot {sid}: magic_prompt must be true or false")
+        if "workflow_params" in sh:
+            wp = sh["workflow_params"]
+            if not isinstance(wp, dict) or not all(
+                isinstance(k, str) and PARAM_KEY_RE.match(k) and isinstance(v, (str, int, float, bool))
+                for k, v in wp.items()
+            ):
+                raise ValueError(f"shot {sid}: workflow_params must be an object of simple parameter values")
         takes = sh.get("takes", [])
-        if not (isinstance(takes, list) and all(isinstance(t, dict) and isinstance(t.get("path"), str) for t in takes)):
-            raise ValueError(f"shot {sid}: takes must be a list of {{path, label}}")
+        if not isinstance(takes, list):
+            raise ValueError(f"shot {sid}: takes must be a list")
+        for t in takes:
+            if not (isinstance(t, dict) and isinstance(t.get("path"), str)):
+                raise ValueError(f"shot {sid}: takes must be a list of {{path, label, ...}}")
+            if "label" in t and not isinstance(t["label"], str):
+                raise ValueError(f"shot {sid}: take label must be text")
+            if "workflow" in t and not (isinstance(t["workflow"], str) and WORKFLOW_RE.match(t["workflow"])):
+                raise ValueError(f"shot {sid}: take workflow must be a workflow name")
+            if "seed" in t and (isinstance(t["seed"], bool) or not isinstance(t["seed"], int)):
+                raise ValueError(f"shot {sid}: take seed must be an integer")
+            if "seconds" in t and not _num(t["seconds"], 0):
+                raise ValueError(f"shot {sid}: take seconds must be a number >= 0")
+            if "stage" in t and not isinstance(t["stage"], str):
+                raise ValueError(f"shot {sid}: take stage must be text")
+            if "created" in t and not isinstance(t["created"], str):
+                raise ValueError(f"shot {sid}: take created must be text")
+            if "params" in t and not isinstance(t["params"], dict):
+                raise ValueError(f"shot {sid}: take params must be an object")
     return board
 
 

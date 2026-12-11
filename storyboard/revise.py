@@ -33,7 +33,9 @@ def check_request(req):
     out = {"model": str(req.get("model") or ""), "note": str(req.get("note") or "")[:MAX_TEXT],
            "slot": "end" if req.get("slot") == "end" else "start",
            "count": int(req.get("count") or 1), "keep_rest": bool(req.get("keep_rest", True)),
-           "strength": float(req.get("strength") or 0.9)}
+           "strength": float(req.get("strength") or 0.9),
+           "magic_prompt": bool(req.get("magic_prompt", False)),
+           "snapback": None if req.get("snapback") is None else bool(req.get("snapback"))}
     if not 1 <= out["count"] <= 10:
         raise ValueError("count must be 1-10")
     if not 0.2 <= out["strength"] <= 1.0:
@@ -141,6 +143,8 @@ def run(cfg, name, shot_id, req, comfy, log=print):
             names[key] = comfy.upload(data, f"{name}_{shot_id}_{key}_{int(time.time())}.png")
         return names[key]
 
+    use_mp = bool(req.get("magic_prompt", False))
+    use_sb = bool(req["snapback"]) if req.get("snapback") is not None else bool(entry.get("supports_snapback", False))
     out_dir = cfg.board_dir(name) / "frames"
     out_dir.mkdir(parents=True, exist_ok=True)
     made = []
@@ -153,7 +157,9 @@ def run(cfg, name, shot_id, req, comfy, log=print):
             data, _, cost = fm.openai_image(entry, prompt, w, h, refs=refs, mask=mask)
         elif mode == "edit":
             imgs = [up("src", src)] + ([up("ann", ann)] if ann and req["marks"] else [])
-            data, _ = comfy.run_image(fr.edit_graph(fm.graph_template(entry, "edit_graph"), prompt, seed, imgs, prefix))
+            g = fr.edit_graph(fm.graph_template(entry, "edit_graph"), prompt, seed, imgs, prefix,
+                              width=w, height=h, magic_prompt=use_mp, snapback=use_sb, match_source_size=True)
+            data, _ = comfy.run_image(g)
         else:
             strength = req["strength"] if req["marks"] else min(req["strength"], 0.65)
             g = fr.inpaint_graph(fm.graph_template(entry), prompt, seed, up("src", src),
@@ -172,11 +178,16 @@ def run(cfg, name, shot_id, req, comfy, log=print):
             raise ValueError(f"shot id {shot_id!r} would write outside {out_dir}")
         out.write_bytes(data)
         secs = time.time() - t0
-        out.with_suffix(".json").write_text(json.dumps({
+        sidecar = {
             "prompt": prompt, "base_prompt": base_prompt, "seed": seed, "model": mid, "mode": mode,
             "from": req["source"], "marks": req["marks"], "note": req["note"], "keep_rest": composited,
-            "strength": req["strength"] if mode == "inpaint" else None, "cost_usd": cost, "seconds": round(secs, 1)},
-            indent=1), encoding="utf-8")
+            "strength": req["strength"] if mode == "inpaint" else None, "cost_usd": cost, "seconds": round(secs, 1),
+        }
+        if entry.get("supports_magic_prompt"):
+            sidecar["magic_prompt"] = use_mp
+        if entry.get("supports_snapback"):
+            sidecar["snapback"] = use_sb
+        out.with_suffix(".json").write_text(json.dumps(sidecar, indent=1), encoding="utf-8")
         made.append(cfg.rel(out))
         log(f"[{k + 1}/{req['count']}] {shot_id}: {out.name} ({mid} {mode}, {secs:.0f}s" + (f", ${cost:.3f}" if cost else "")
             + (", pasted onto the original" if composited else "") + ")")

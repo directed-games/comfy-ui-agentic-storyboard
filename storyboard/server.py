@@ -5,14 +5,14 @@ Routes
   GET  /api/boards                board summaries
   GET  /api/board?b=<name>        {name, version, board, statuses}
   GET  /api/version?b=<name>      {version}  (the page polls this to pick up edits made on disk, e.g. by an agent)
-  GET  /api/server                {stale, render}  (stale: package code changed after start; render: a render command is set)
-  GET  /api/models               frame models: [{id, label, kind, note, usd_per_image, available, reason}]
-  GET  /api/jobs?b=<name>         jobs for the board (frames / render), newest last, with their last log lines
+  GET  /api/server                {stale, render, builtin_render, workflows_dir_ok, ffmpeg}
+  GET  /api/models                {models: [...], default_model, pack_model, retired}
+  GET  /api/workflows             {workflows: [...], workflows_dir_ok, setup}
+  GET  /api/jobs?b=<name>         jobs for the board (frames / revise / render / tts / assemble), newest last
   GET  /api/packs                 character packs: [{name, display_name, voice_id, headshot, wardrobe: [keys]}]
   GET  /api/images?b=<name>&from=board|packs|boards   images to pick a frame from: [{path, group}], newest first
-  POST /api/jobs                  {action: frames | revise | render, b, shots: [ids], style?, missing?, count?,
-                                   seeds?, revision?, slot?} -> job (revision: see revise.check_request; slot:
-                                   start | end, end frames are edits of the start frame)
+  POST /api/jobs                  {action: frames | revise | render | tts | assemble, b, shots: [ids], ...} -> job
+  POST /api/jobs/cancel           {id} -> cancelled job
   GET  /file?p=<root-relative>    any file under the root, with HTTP Range support (audio/video seeking)
   PUT  /api/board?b=<name>        {version, board} -> 409 if the file changed since that version
   POST /api/boards                {action: create | rename | duplicate | delete, ...}
@@ -27,12 +27,14 @@ import json
 import mimetypes
 import os
 import secrets
+import shutil
 import time
 import urllib.parse
 import webbrowser
 from pathlib import Path
 
 from . import board as bd
+from . import models as fm
 from . import packs as pk
 from .jobs import Jobs
 
@@ -141,11 +143,28 @@ def make_handler(cfg, jobs=None):
                        "media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
                 return self._send(200, page, "text/html; charset=utf-8", {"Content-Security-Policy": csp})
             if u.path == "/api/server":
-                return self._send(200, {"stale": code_stamp() != started, "render": bool(jobs.render_cmd)})
+                return self._send(200, {
+                    "stale": code_stamp() != started,
+                    "render": bool(jobs.render_cmd),
+                    "builtin_render": bool(jobs.builtin_render),
+                    "workflows_dir_ok": bool(jobs.builtin_render),
+                    "ffmpeg": bool(shutil.which("ffmpeg")),
+                })
             if u.path == "/api/jobs":
                 return self._send(200, {"jobs": jobs.list(q.get("b", [None])[0])})
             if u.path == "/api/models":
-                return self._send(200, {"models": jobs.models.all()})
+                return self._send(200, {
+                    "models": jobs.models.all(),
+                    "default_model": fm.DEFAULT,
+                    "pack_model": fm.PACK_MODEL,
+                    "retired": list(fm.RETIRED.keys()),
+                })
+            if u.path == "/api/workflows":
+                return self._send(200, {
+                    "workflows": jobs.workflows.all() if jobs.workflows else [],
+                    "workflows_dir_ok": bool(jobs.builtin_render),
+                    "setup": jobs.workflows.setup_url if jobs.workflows else "",
+                })
             if u.path == "/api/packs":
                 return self._send(200, {"packs": list_packs(cfg)})
             if u.path == "/api/images":
@@ -246,7 +265,17 @@ def make_handler(cfg, jobs=None):
                 try:
                     job = jobs.submit(body.get("action"), body.get("b", ""), body.get("shots") or [],
                                       body.get("style"), bool(body.get("missing")), str(body.get("seeds", "1")),
-                                      body.get("count", 1), body.get("revision"), body.get("slot") or "start")
+                                      body.get("count", 1), body.get("revision"), body.get("slot") or "start",
+                                      workflow=body.get("workflow"), seed=body.get("seed", 1),
+                                      fit_duration=bool(body.get("fit_duration")),
+                                      picked_only=bool(body.get("picked_only")))
+                except (ValueError, TypeError) as e:
+                    return self._send(400, {"error": str(e)})
+                return self._send(200, {"job": job})
+            if u.path == "/api/jobs/cancel":
+                body = self._json_body()
+                try:
+                    job = jobs.cancel(body.get("id", ""))
                 except (ValueError, TypeError) as e:
                     return self._send(400, {"error": str(e)})
                 return self._send(200, {"job": job})

@@ -7,16 +7,21 @@
   storyboard requests [<name>] [--json]                 open requests from the board(s) for the agent
   storyboard done <name> [<shot_id>]                    clear a request once handled
   storyboard frames <name> [--shots A,B] [--style sketch|photo] [--missing] [--count N] [--seed N] [--model ID]
-                        [--workflow api.json]
+                        [--magic-prompt | --no-magic-prompt] [--snapback | --no-snapback] [--workflow api.json]
   storyboard revise <name> <shot> --request revisions/<file>.json   annotated revision (written by the page)
-  storyboard models          frame models and whether each can run now
+  storyboard models [--json]                            frame models and whether each can run now
+  storyboard workflows [--json]                         video & TTS workflows and whether each can run now
+  storyboard render <name> [--shots A,B] [--seeds 1,2] [--workflow WF] [--no-unload] [--param k=v]
+  storyboard tts <name> [--shots A,B] [--seed 1] [--fit-duration]
+  storyboard assemble <name> [--out FILE] [--no-fallback-frames] [--picked-only]
   storyboard export <name> [--approved | --shots A,B] [--dest DIR]
   storyboard rename <old> <new> | duplicate <name> <new> | delete <name>
 
 Global options (or environment variables):
-  --root   STORYBOARD_ROOT    base folder for file paths stored in boards (default: current folder)
-  --boards STORYBOARD_BOARDS  board folders (default: <root>/storyboards; must be inside root)
-  --comfy  COMFY_URL          ComfyUI server for `frames` (default http://127.0.0.1:8188)
+  --root      STORYBOARD_ROOT       base folder for file paths stored in boards (default: current folder)
+  --boards    STORYBOARD_BOARDS     board folders (default: <root>/storyboards; must be inside root)
+  --comfy     COMFY_URL             ComfyUI server for `frames` and `render` (default http://127.0.0.1:8188)
+  --workflows STORYBOARD_WORKFLOWS  comfy-ui-ai-video-3d-workflows folder (auto-discovered if sibling/under root)
 """
 import argparse
 import json
@@ -30,7 +35,9 @@ from . import board as bd
 from . import frames as fr
 from . import models as fm
 from . import packs as pk
+from . import render as rd
 from . import revise as rv
+from . import workflows as wf
 from .server import serve
 
 
@@ -133,7 +140,8 @@ def cmd_frames(cfg, a):
         blocks = {c["id"]: pk.block(p) for c, p in ps if pk.block(p)}
         mid = picks.get(s["id"])
         entry = reg.get(mid, {})
-        cap = 4 if entry.get("kind") == "cloud" else 2  # the local edit graph has two image inputs
+        cap = int(entry.get("max_refs") or (4 if entry.get("kind") == "cloud" else 2))
+        ref_tag = entry.get("ref_tag") or ""
         sets = [pk.refs(p, s.get("outfit")) for _, p in ps]
         if end:
             start = cfg.resolve(s["start_frame"])
@@ -149,8 +157,19 @@ def cmd_frames(cfg, a):
             for (c, _), r in zip(ps, sets):
                 if len(r) > 1 and r[1] in refs:
                     who = (c.get("desc") or "").split(",")[0].strip() or "the person"
+                    idx = refs.index(r[1]) + 1
+                    ref_label = ref_tag.format(i=idx) if ref_tag else f"reference image {idx}"
                     prompt = prompt.replace(fr.NO_TEXT, "") + (f" {who[0].upper() + who[1:]} wears exactly the clothes "
-                                                              f"in reference image {refs.index(r[1]) + 1}.") + fr.NO_TEXT
+                                                              f"in {ref_label}.") + fr.NO_TEXT
+        if a.magic_prompt is not None:
+            use_mp = bool(a.magic_prompt)
+        elif "magic_prompt" in s:
+            use_mp = bool(s["magic_prompt"])
+        elif "magic_prompt" in b:
+            use_mp = bool(b["magic_prompt"])
+        else:
+            use_mp = True
+        use_sb = bool(a.snapback) if a.snapback is not None else False
         # a new seed for every take: the shot's own seed plus the number of versions it already has
         seed0 = a.seed if a.seed is not None else fr.shot_seed(s["id"]) + len(s.get("versions") or []) + (1000 if end else 0)
         for k in range(a.count):
@@ -165,19 +184,23 @@ def cmd_frames(cfg, a):
                         uploaded[r] = comfy.upload(r.read_bytes(), f"ref_{r.parent.name[:20]}_{len(uploaded)}.png")
                     names.append(uploaded[r])
                 data, secs = comfy.run_image(fr.ref_graph(fm.graph_template(entry, "edit_graph"), prompt, seed, names,
-                                                          w, h, prefix))
+                                                          w, h, prefix, magic_prompt=use_mp, snapback=use_sb,
+                                                          match_source_size=False))
             else:
                 data, secs = comfy.run_image(fr.template_graph(template or fm.graph_template(entry), prompt, seed, w, h,
-                                                               prefix))
+                                                               prefix, magic_prompt=use_mp))
             tag = f"{style}_end" if end else style
             out = (out_dir / f"{s['id']}_{tag}_{time.strftime('%Y%m%d_%H%M%S')}_{k}.png").resolve()
             if not out.is_relative_to(out_dir.resolve()):
                 raise ValueError(f"shot id {s['id']!r} would write outside {out_dir}")
             out.write_bytes(data)
-            out.with_suffix(".json").write_text(json.dumps({"prompt": prompt, "seed": seed, "size": [w, h],
-                                                            "model": mid or a.workflow, "cost_usd": cost,
-                                                            "slot": a.slot, "refs": [str(r) for r in refs],
-                                                            "seconds": round(secs, 1)}, indent=1), encoding="utf-8")
+            sidecar = {"prompt": prompt, "seed": seed, "size": [w, h], "model": mid or a.workflow, "cost_usd": cost,
+                       "slot": a.slot, "refs": [str(r) for r in refs], "seconds": round(secs, 1)}
+            if entry.get("supports_magic_prompt"):
+                sidecar["magic_prompt"] = use_mp
+            if refs and entry.get("supports_snapback"):
+                sidecar["snapback"] = use_sb
+            out.with_suffix(".json").write_text(json.dumps(sidecar, indent=1), encoding="utf-8")
             made.setdefault(s["id"], []).append({"path": cfg.rel(out), "model": mid or "workflow", "seed": seed,
                                                  **({"slot": "end"} if end else {})})
             print(f"[{n}/{total_n}] {s['id']}: {out.name} ({mid or 'workflow'}, {secs:.0f}s"
@@ -213,6 +236,61 @@ def cmd_models(cfg, a):
         cost = f", ~${m['usd_per_image']:.2f}/frame" if m["usd_per_image"] else ""
         print(f"{m['id']:14} {m['kind']:5} {'yes' if m['available'] else 'no ':3}  {m['label']}{cost}"
               + (f"  ({m['reason']})" if m["reason"] else ""))
+
+
+def cmd_workflows(cfg, a):
+    if not cfg.workflows_dir or not wf.is_valid_workflows_dir(cfg.workflows_dir):
+        if a.json:
+            print(json.dumps({"workflows_dir": str(cfg.workflows_dir) if cfg.workflows_dir else None,
+                              "workflows_dir_ok": False, "workflows": []}, indent=1))
+            return
+        raise ValueError("workflows directory not found (pass --workflows or set STORYBOARD_WORKFLOWS)")
+    wfs = wf.WorkflowChecker(cfg.comfy_url, cfg.workflows_dir, ttl=0).all()
+    if a.json:
+        print(json.dumps(wfs, indent=1))
+        return
+    print(f"workflows in {cfg.workflows_dir}")
+    for w in wfs:
+        est = f"~{w['est_minutes']}m" if w.get("est_minutes") else ""
+        lanes = ",".join(w.get("lanes") or [])
+        print(f"{w['id']:30} {w['category']:8} [{lanes:3}] {'yes' if w['available'] else 'no ':3} {est:6} {w['label']}"
+              + (f"  ({w['reason']})" if w["reason"] else ""))
+
+
+def _parse_kv_params(items):
+    out = {}
+    for raw in items or []:
+        if "=" not in raw:
+            raise ValueError(f"--param must be key=value (got {raw!r})")
+        k, v = raw.split("=", 1)
+        k = k.strip()
+        if not bd.PARAM_KEY_RE.match(k):
+            raise ValueError(f"bad param key {k!r}")
+        out[k] = v
+    return out
+
+
+def cmd_render(cfg, a):
+    shots = [s for s in a.shots.split(",") if s] if a.shots else None
+    seeds = [int(x) for x in a.seeds.split(",") if x.strip()]
+    params = _parse_kv_params(a.param)
+    made = rd.render_shots(cfg, a.name, shots, seeds, workflow_override=a.workflow,
+                           params_override=params or None, unload_between=not a.no_unload,
+                           log=lambda t: print(t, flush=True))
+    print(len(made), "take(s) added to", a.name)
+
+
+def cmd_tts(cfg, a):
+    shots = [s for s in a.shots.split(",") if s] if a.shots else None
+    made = rd.generate_tts(cfg, a.name, shot_ids=shots, seed=a.seed, fit_duration=a.fit_duration,
+                           log=lambda t: print(t, flush=True))
+    print(len(made), "TTS clip(s) added to", a.name)
+
+
+def cmd_assemble(cfg, a):
+    out = rd.assemble(cfg, a.name, out_path=a.out, fallback_frames=not a.no_fallback_frames,
+                      picked_only=a.picked_only, log=lambda t: print(t, flush=True))
+    print("reel:", out)
 
 
 def cmd_export(cfg, a):
@@ -253,8 +331,8 @@ def cmd_export(cfg, a):
             subprocess.run(["ffmpeg", "-v", "error", "-y", *cut, "-i", str(src), "-ar", "48000", "-ac", "2",
                             str(d / "audio.wav")], check=True)
         meta = {k: s.get(k) for k in ("id", "section", "duration", "dialogue", "speaker", "lyric", "camera",
-                                      "characters", "backend", "seeds", "workflow", "beats",
-                                      "frame_model") if s.get(k) not in (None, "", [])}
+                                      "characters", "backend", "seeds", "workflow", "workflow_params", "beats",
+                                      "frame_model") if s.get(k) not in (None, "", [], {})}
         meta.update(board=a.name, start=round(t0, 3), end=round(t1, 3), width=b.get("width"),
                     height=b.get("height"), fps=b.get("fps", 24), lane=s.get("lane", "A"), motion=bd.shot_motion(s),
                     landing_pose=bool(s.get("landing_pose", False)))
@@ -290,6 +368,7 @@ def main(argv=None):
     ap.add_argument("--root")
     ap.add_argument("--boards")
     ap.add_argument("--comfy")
+    ap.add_argument("--workflows")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("serve", help="open the boards in a browser")
@@ -340,6 +419,10 @@ def main(argv=None):
     p.add_argument("--no-packs", action="store_true", help="ignore character packs (text-only prompts, no references)")
     p.add_argument("--slot", choices=["start", "end"], default="start",
                    help="end: end frames, each an edit of the shot's start frame (needs a model that edits)")
+    p.add_argument("--magic-prompt", action=argparse.BooleanOptionalAction, default=None,
+                   help="enable/disable Ideogram 4.6 Magic Prompt caption expansion")
+    p.add_argument("--snapback", action=argparse.BooleanOptionalAction, default=None,
+                   help="enable/disable Ideogram 4.6 Snapback pixel preservation on reference edits")
     p.set_defaults(fn=cmd_frames)
 
     p = sub.add_parser("revise", help="revise a frame from annotations (the page writes the request)")
@@ -351,6 +434,33 @@ def main(argv=None):
     p = sub.add_parser("models", help="frame models and whether each can run now")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_models)
+
+    p = sub.add_parser("workflows", help="video and TTS workflows and whether each can run now")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_workflows)
+
+    p = sub.add_parser("render", help="render video takes directly through ComfyUI")
+    p.add_argument("name")
+    p.add_argument("--shots", help="comma-separated shot ids (default: all shots with a workflow)")
+    p.add_argument("--seeds", default="1", help="comma-separated seeds (default: 1)")
+    p.add_argument("--workflow", help="override every shot's workflow id")
+    p.add_argument("--no-unload", action="store_true", help="skip POST /free when switching VRAM families")
+    p.add_argument("--param", action="append", default=[], help="workflow param override key=value (repeatable)")
+    p.set_defaults(fn=cmd_render)
+
+    p = sub.add_parser("tts", help="generate dialogue audio via ElevenLabs v4 in ComfyUI")
+    p.add_argument("name")
+    p.add_argument("--shots", help="comma-separated shot ids (default: all dialogue shots with a speaker voice_id)")
+    p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--fit-duration", action="store_true", help="set each shot's duration to audio length + 0.2s")
+    p.set_defaults(fn=cmd_tts)
+
+    p = sub.add_parser("assemble", help="stitch picked/latest takes (or frames) + audio into a cut MP4 via ffmpeg")
+    p.add_argument("name")
+    p.add_argument("--out", help="output MP4 path (default: <board>/renders/<name>_cut_<ts>.mp4)")
+    p.add_argument("--no-fallback-frames", action="store_true", help="skip shots without video takes")
+    p.add_argument("--picked-only", action="store_true", help="only include shots with an explicitly picked take")
+    p.set_defaults(fn=cmd_assemble)
 
     p = sub.add_parser("export", help="write shot folders for rendering")
     p.add_argument("name")
@@ -370,7 +480,7 @@ def main(argv=None):
     p.set_defaults(fn=lambda cfg, a: print("moved to", bd.delete(cfg, a.name)))
 
     a = ap.parse_args(argv)
-    cfg = bd.Config.from_env(a.root, a.boards, a.comfy)
+    cfg = bd.Config.from_env(a.root, a.boards, a.comfy, a.workflows)
     try:
         a.fn(cfg, a)
     except (ValueError, FileNotFoundError, RuntimeError) as e:

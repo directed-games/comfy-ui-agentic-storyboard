@@ -32,28 +32,30 @@ terminal. The board reloads by itself when the file changes, so your edits show 
 
 ## Board format (`storyboard.json`)
 
-Board: `title`, `kind` (`story` | `music`), `width`, `height`, `fps`, `frame_style` (`sketch` | `photo`), `brief`
+Board: `title`, `kind` (`story` | `music`), `width`, `height`, `fps`, `frame_style` (`sketch` | `photo`),
+`frame_model`, `magic_prompt` (optional bool default for Ideogram 4.6), `reel` (assembled cut MP4 path), `brief`
 (director's notes), `request`, `look` (appended to photo frame prompts: film stock, light, palette), `notes`,
 `audio` (`{file, offset, bpm, first_beat}`, optional board track), `sections` (`[{name, in, out}]`, music),
 `characters` (`[{id, desc, block, voice_id, pack}]`: `block` is the full character block for final frames,
 `pack` a character pack folder name in `STORYBOARD_PACKS`, default `<root>/input/characters`; see `storyboard/packs.py`:
-photo frames of a packed character use its prompt block and headshot + outfit as references, on Qwen-Image 2.1 or GPT;
-a shot's `outfit` picks a wardrobe entry), `shots`.
+photo frames of a packed character use its prompt block and headshot + outfit as references, on Qwen-Image 2.1,
+Ideogram 4.6 Dev (up to 5 refs via `@Image1`–`@Image5`), or GPT; a shot's `outfit` picks a wardrobe entry), `shots`.
 
 Shot: `id`, `duration` (seconds; order = array order, start times are derived), `section` (scene), `location`,
 `action` (what happens), `dialogue` + `speaker` (a character id) or `lyric`, `audio` (path), `cam`
 (`{size, angle, move, lens, extra}`) and `camera` (the same as text: `size, angle, lens, move, extra`),
 `characters` (ids), `start_frame`, `end_frame` (paths), `start_frame_prompt`, `end_frame_prompt`, `motion_prompt`,
-`backend`, `seeds`, `notes`, `request`, `status` (`draft` → `frames` → `approved` → `rendered` → `picked`),
-`takes` (`[{path, label}]`), `pick`.
+`frame_model`, `magic_prompt` (optional bool), `backend`, `seeds`, `notes`, `request`, `status` (`draft` → `frames` → `approved` → `rendered` → `picked`),
+`takes` (`[{path, label, workflow?, seed?, seconds?, stage?, created?, params?}]`), `pick`.
 
-Production fields (read by the renderer from the exported `shot.json`):
+Production fields (read by both built-in `storyboard render` and exported `shot.json`):
 - `lane`: `A` dialogue, `B` character in a moving world, `C` cinematic / movement, `D` photo to video, `E` music video
   (default `A`).
 - `motion`: profile `dialogue` | `ambient` | `action` | `music`. Missing means `dialogue` for lane A and `ambient`
   otherwise. It decides which checks and thresholds apply to the shot's takes.
-- `workflow`: the workflow to render with, a name from comfy-ui-video-workflows (e.g. `dialogue-ltx25distilled`).
-- `reference_video`: a performance clip the shot should follow (path).
+- `workflow`: the workflow to render with, a name from `comfy-ui-ai-video-3d-workflows` (e.g. `dialogue-ltx25distilled`).
+- `workflow_params`: optional dict of workflow-specific parameter overrides matching the workflow's `params` schema in `pipeline.json`.
+- `reference_video`: a performance clip the shot should follow (path), or a previous take when relighting with `relight-ltx23`.
 - `landing_pose`: true when a pinned end frame is a deliberate landing pose (action shots).
 - `beats`: timed beats `[{t, action, impact}]`, seconds from the shot start; `impact: true` marks a hit.
 
@@ -96,8 +98,10 @@ Camera values the board's dropdowns offer (free text is allowed too):
   when the shot's model can't). End-frame versions carry `"slot": "end"` in `versions`.
 - The page lets the director generate start and end frames, compare every version large, and pick any image from the
   board, the character packs or other boards as a start or end frame ("Pick image..."), so nobody opens folders.
-- Model ladder, cheap to expensive: moss-dmd, moss, qwen21 (local), then gpt-flare, then gpt-sunburst (paid). Move a
-  shot up only when the cheaper frames are not good enough; never queue paid frames without the director's OK.
+- Model ladder, cheap to expensive: `moss-dmd`, `moss`, `qwen21`, `ideogram46` (local — Ideogram 4.6 Dev with Magic Prompt,
+  Snapback and up to 5 references), then `gpt-flare`, then `gpt-sunburst` (paid). Move a shot up only when the cheaper frames
+  are not good enough; never queue paid frames without the director's OK.
+- `storyboard frames` accepts `--magic-prompt` / `--no-magic-prompt` and `--snapback` / `--no-snapback` for Ideogram 4.6.
 - The director's annotations arrive as revise jobs from the page (`storyboard revise`); their requests are in the
   board's `revisions/` folder if you need to see what was asked.
 - Sketch for planning, photo for shots headed to video. A shot's `start_frame_prompt` overrides the generated
@@ -107,10 +111,13 @@ Camera values the board's dropdowns offer (free text is allowed too):
   a `start_frame_prompt` yourself, describe people instead of naming them and leave out lens/move words.
 - Only one heavy job on the GPU at a time: check that ComfyUI is idle before queueing frames.
 
-## Hand-off
+## Direct video rendering, TTS, cut assembly & hand-off
 
-`storyboard export <name> --approved [--dest DIR]` writes one folder per approved shot (`start.png`, `end.png`,
-`prompt.txt`, `audio.wav`, `reference.<ext>` when the shot has a reference video, `shot.json`) for whatever video
-workflow renders it. `shot.json` carries timing, lane, motion profile, workflow, beats, landing_pose, the character
-blocks of the shot's characters, the speaker's voice id and pack names. Add finished renders back to a shot
-as `takes` so the person can pick one on the board.
+When `comfy-ui-ai-video-3d-workflows` is present (auto-discovered as a sibling/under root, or via `--workflows` / `STORYBOARD_WORKFLOWS`),
+the storyboard runs video workflows and ElevenLabs v4 TTS directly against ComfyUI:
+
+- `storyboard workflows [--json]`: list workflows from `pipeline.json["video"]` and check ComfyUI nodes, models, and env keys.
+- `storyboard tts <name> [--shots A,B] [--seed 1] [--fit-duration]`: run `tts-elevenlabs-v4` for dialogue shots with a speaker `voice_id`, saving lossless WAVs into `<board>/audio/`.
+- `storyboard render <name> [--shots A,B] [--seeds 1,2] [--workflow WF] [--no-unload] [--param k=v]`: render shots directly through ComfyUI, freeing VRAM between different `vram_family` workflows, saving `<board>/takes/<shot>_<wf>_s<seed>_<ts>.mp4` + `.json` sidecar + optional `_stageA` / `_compare` outputs, and appending takes to `storyboard.json`.
+- `storyboard assemble <name> [--out FILE] [--no-fallback-frames] [--picked-only]`: stitch picked/latest takes (or held still frames) + audio via `ffmpeg` into `<board>/renders/<name>_cut_<ts>.mp4` and set `board["reel"]`.
+- `storyboard export <name> --approved [--dest DIR]` writes neutral shot folders (`start.png`, `end.png`, `prompt.txt`, `audio.wav`, `reference.<ext>`, `shot.json`) for external renderers.

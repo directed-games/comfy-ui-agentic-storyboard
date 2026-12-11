@@ -131,7 +131,18 @@ aside { border-left: 1px solid var(--line); background: var(--panel); overflow: 
 .check input { width: auto !important; }
 .quick { display: flex; gap: 6px; flex-wrap: wrap; }
 .quick button { font-size: 11px; }
-.takes video { width: 100%; border-radius: 4px; margin-top: 4px; }
+.takes video, .reel video { width: 100%; border-radius: 4px; margin-top: 4px; }
+.takehead { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; font-size: 11px; margin-top: 6px; }
+.takehead .tbadge { background: #2a2d35; border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; font-size: 10px; color: var(--dim); }
+.takehead button { font-size: 11px; padding: 2px 7px; }
+.chips { display: flex; gap: 5px; flex-wrap: wrap; }
+.chip { font-size: 10px; padding: 1px 6px; border-radius: 3px; border: 1px solid var(--line); color: var(--dim); background: #22252c; }
+.chip.ok { border-color: #3a6b4a; color: #8fe3a9; background: #19291e; }
+.chip.miss { border-color: #7c3535; color: #ff9c9c; background: #2c1a1a; }
+.wfparams { display: grid; gap: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 5px; background: #181a20; }
+.renderrow { display: grid; grid-template-columns: 1fr 88px; gap: 6px; align-items: end; }
+.jobbar { display: flex; gap: 6px; align-items: center; }
+.jobbar .meta { flex: 1; min-width: 0; }
 .empty { color: var(--dim); padding: 30px; text-align: center; }
 .help { color: var(--dim); font-size: 11px; padding: 0 10px 12px; }
 .err { color: var(--bad); }
@@ -269,6 +280,8 @@ kbd { background: #2a2d35; border: 1px solid var(--line); border-radius: 3px; pa
       <label>Takes<select id="anCount"><option>1</option><option>2</option><option>4</option></select></label></div>
     <div class="an-hint" id="anMode"></div>
     <label class="check"><input type="checkbox" id="anKeep" checked> keep everything outside the marks pixel-identical</label>
+    <label class="check hidden" id="anSnapbackWrap"><input type="checkbox" id="anSnapback" checked> Snapback (preserve unchanged pixels sharply)</label>
+    <label class="check hidden" id="anMagicWrap"><input type="checkbox" id="anMagicPrompt"> Magic Prompt (rewrite edit instructions)</label>
     <label id="anStrWrap">Repaint strength (local inpaint) <input type="range" id="anStr" min="0.4" max="1" step="0.05" value="0.9"></label>
     <div class="row"><button id="anCancel">Cancel (Esc)</button><button class="primary" id="anSend">Send for revision</button></div>
     <div class="err" id="anErr"></div>
@@ -302,11 +315,38 @@ const CAM = {
 };
 const LANES = {A: "A dialogue", B: "B character in a moving world", C: "C cinematic / movement", D: "D photo to video", E: "E music video"};
 const MOTIONS = ["dialogue", "ambient", "action", "music"];
-// workflow names from comfy-ui-video-workflows (free text is allowed too)
-const WORKFLOWS = ["dialogue-ltx25distilled", "dialogue-ltx23", "dialogue-ltx23-latentsync", "dialogue-ltx25dev-latentsync",
-  "wide-ltx25distilled", "wide-ltx23-latentsync", "sing-wan22-s2v", "dance-wandancer", "movement-ltx25distilled-flf",
-  "movement-ltx25distilled-i2v", "movement-pikah3", "broll-wan22-flf", "i2v-hunyuan15", "motion-wananimate2",
-  "motion-wananimate2-distilled", "relight-ltx23"];
+// Fallback list when comfy-ui-ai-video-3d-workflows is not connected; live catalog loads from /api/workflows.
+const FALLBACK_WORKFLOWS = [
+  {id: "dialogue-ltx25distilled", label: "Dialogue — LTX-2.5 distilled", category: "dialogue", lanes: ["A"], inputs: ["start_frame", "end_frame?", "audio", "prompt"]},
+  {id: "dialogue-ltx23", label: "Dialogue — LTX-2.3", category: "dialogue", lanes: ["A"], inputs: ["start_frame", "end_frame?", "audio", "prompt"]},
+  {id: "dialogue-ltx23-latentsync", label: "Dialogue — LTX-2.3 + LatentSync 1.6", category: "dialogue", lanes: ["A"], inputs: ["start_frame", "end_frame?", "audio", "prompt"]},
+  {id: "dialogue-ltx25dev-latentsync", label: "Dialogue — LTX-2.5 dev + LatentSync", category: "dialogue", lanes: ["A"], inputs: ["start_frame", "end_frame?", "audio", "prompt"]},
+  {id: "wide-ltx25distilled", label: "Wide dialogue — LTX-2.5 distilled", category: "dialogue", lanes: ["A", "B"], inputs: ["start_frame", "end_frame?", "audio", "prompt"]},
+  {id: "wide-ltx23-latentsync", label: "Wide dialogue — LTX-2.3 + LatentSync", category: "dialogue", lanes: ["A", "B"], inputs: ["start_frame", "end_frame?", "audio", "prompt"]},
+  {id: "sing-wan22-s2v", label: "Singing — Wan 2.2 S2V", category: "music", lanes: ["D"], inputs: ["start_frame", "audio", "prompt"]},
+  {id: "dance-wandancer", label: "Dance — Wan-Dancer 14B", category: "music", lanes: ["D"], inputs: ["start_frame", "audio"]},
+  {id: "movement-ltx25distilled-flf", label: "Movement — LTX-2.5 distilled FLF", category: "motion", lanes: ["B", "C"], inputs: ["start_frame", "end_frame?", "prompt"]},
+  {id: "movement-ltx25distilled-i2v", label: "Movement — LTX-2.5 distilled I2V", category: "motion", lanes: ["B", "C"], inputs: ["start_frame", "prompt"]},
+  {id: "movement-pikah3", label: "Movement — MiniMax H3 FLF + Pika Flex", category: "motion", lanes: ["B", "C"], inputs: ["start_frame", "end_frame?", "prompt"]},
+  {id: "ref2va-minimax-h3", label: "Multi-Ref — MiniMax H3 Ref2VA", category: "motion", lanes: ["B", "C"], inputs: ["start_frame", "end_frame?", "prompt"]},
+  {id: "multiframe-minimax-h3", label: "Multi-Keyframe — MiniMax H3", category: "motion", lanes: ["B", "C"], inputs: ["start_frame", "end_frame?", "prompt"]},
+  {id: "broll-wan22-flf", label: "B-roll — Wan 2.2 14B FLF", category: "motion", lanes: ["B", "C"], inputs: ["start_frame", "end_frame?", "prompt"]},
+  {id: "i2v-hunyuan15", label: "I2V — HunyuanVideo 1.5", category: "motion", lanes: ["B", "C"], inputs: ["start_frame", "prompt"]},
+  {id: "motion-wananimate2", label: "Motion Transfer — Wan-Animate-2", category: "motion", lanes: ["C", "D"], inputs: ["start_frame", "reference_video", "prompt"]},
+  {id: "motion-wananimate2-distilled", label: "Motion Transfer — Wan-Animate-2 distilled", category: "motion", lanes: ["C", "D"], inputs: ["start_frame", "reference_video", "prompt"]},
+  {id: "relight-ltx23", label: "Relight — LTX-2.3 IC-LoRA", category: "look", lanes: ["E"], inputs: ["reference_video", "prompt"]},
+];
+let WORKFLOWS = [], WF_OK = false;
+async function loadWorkflows() {
+  try {
+    const j = await (await fetch("/api/workflows")).json();
+    WORKFLOWS = j.workflows || [];
+    WF_OK = !!j.workflows_dir_ok;
+  } catch (e) { WORKFLOWS = []; WF_OK = false; }
+}
+const wfCatalog = () => WORKFLOWS.length ? WORKFLOWS : FALLBACK_WORKFLOWS;
+const wfOf = id => wfCatalog().find(w => w.id === id);
+const videoWorkflows = () => wfCatalog().filter(w => (w.kind || "video") !== "audio");
 const shotMotion = s => s.motion || ((s.lane || "A") === "A" ? "dialogue" : "ambient");
 const beatsText = s => (s.beats || []).map(b => `${b.t} | ${b.action || ""}${b.impact ? " | impact" : ""}`).join("\n");
 let B = null, VERSION = null, NAME = "", STATUSES = [];
@@ -575,7 +615,7 @@ function renderPreview(i, t) {
   const s = B.shots[i], p = $("preview");
   if (!s) { p.innerHTML = B.shots.length ? "select a shot" : "no shots yet"; p.dataset.key = ""; return; }
   const cap = s.lyric ? "♪ " + s.lyric : s.dialogue ? (s.speaker ? s.speaker + ": " : "") + "“" + s.dialogue + "”" : "";
-  const media = s.pick || (s.takes && s.takes[0] && s.takes[0].path);
+  const media = s.pick || (s.takes && s.takes.length && s.takes[s.takes.length - 1].path);
   let inner;
   if (media && /\.(mp4|webm|mov)$/i.test(media)) inner = `<video src="${fileUrl(media)}" muted autoplay loop playsinline></video>`;
   else {
@@ -585,7 +625,7 @@ function renderPreview(i, t) {
   }
   const key = inner + cap;
   if (p.dataset.key !== key) { p.innerHTML = inner + (cap ? `<div class="cap">${esc(cap)}</div>` : ""); p.dataset.key = key; }
-  const im = p.querySelector("img"); if (im && !playing) { im.title = "click to annotate and revise"; im.onclick = openAnnotator; }
+  const im = p.querySelector("img"); if (im && !playing) { im.title = "click to annotate and revise"; im.onclick = () => openAnnotator("start"); }
 }
 
 // ================= side panel
@@ -610,6 +650,79 @@ function buildCamera(s) {
   const parts = [c.size, c.angle, c.lens, c.move, c.extra].filter(Boolean);
   if (parts.length) s.camera = parts.join(", "); else delete s.camera;
 }
+function speakerVoice(s) {
+  if (!s.speaker) return "";
+  const ch = (B.characters || []).find(x => x.id === s.speaker);
+  if (!ch) return "";
+  if (ch.voice_id) return ch.voice_id;
+  if (ch.pack) { const pk = PACKS.find(p => p.name === ch.pack); if (pk && pk.voice_id) return pk.voice_id; }
+  return "";
+}
+function workflowSelectHtml(cur) {
+  const wfs = videoWorkflows();
+  const known = wfs.some(w => w.id === cur);
+  const isCustom = !!cur && !known;
+  const cats = [["dialogue", "Dialogue"], ["motion", "Motion & B-roll"], ["music", "Music & Dance"], ["look", "Relight & Look"]];
+  const byCat = {};
+  for (const w of wfs) { const c = w.category || "other"; (byCat[c] = byCat[c] || []).push(w); }
+  let h = `<option value=""${!cur ? " selected" : ""}>(no workflow selected)</option>`;
+  for (const [ck, cl] of cats) {
+    const list = byCat[ck]; if (!list || !list.length) continue;
+    h += `<optgroup label="${esc(cl)}">` + list.map(w => {
+      const lanes = (w.lanes || []).length ? ` [${w.lanes.join(",")}]` : "";
+      const est = w.est_minutes ? ` · ~${w.est_minutes}m` : "";
+      const unavail = w.available === false ? " (unavailable)" : "";
+      const title = w.available === false ? (w.reason || "unavailable") : `${w.id}${lanes}${est}`;
+      return `<option value="${esc(w.id)}"${w.id === cur ? " selected" : ""} title="${esc(title)}">${esc(w.label + lanes + est + unavail)}</option>`;
+    }).join("") + `</optgroup>`;
+  }
+  const other = Object.keys(byCat).filter(k => !cats.some(([ck]) => ck === k)).flatMap(k => byCat[k]);
+  if (other.length) {
+    h += `<optgroup label="Other">` + other.map(w => `<option value="${esc(w.id)}"${w.id === cur ? " selected" : ""}>${esc(w.label)}</option>`).join("") + `</optgroup>`;
+  }
+  h += `<option value="__custom__"${isCustom ? " selected" : ""}>Custom workflow id…</option>`;
+  return {html: h, isCustom};
+}
+function readinessChipsHtml(s, wf) {
+  if (!wf) return "";
+  const chips = [];
+  if (wf.available === false) chips.push(`<span class="chip miss" title="${esc(wf.reason || "")}">workflow unavailable</span>`);
+  for (const raw of (wf.inputs || [])) {
+    const opt = raw.endsWith("?"), key = raw.replace(/\?$/, "");
+    let ok = false, label = key.replace(/_/g, " ");
+    if (key === "start_frame") ok = !!s.start_frame;
+    else if (key === "end_frame") ok = !!s.end_frame;
+    else if (key === "audio") ok = !!(s.audio || (B.audio && B.audio.file));
+    else if (key === "reference_video") ok = !!(s.reference_video || (wf.category === "look" && (s.pick || (s.takes && s.takes.length))));
+    else if (key === "prompt") ok = !!(s.motion_prompt || s.action || s.start_frame_prompt);
+    else continue;
+    const cls = ok ? "ok" : (opt ? "" : "miss");
+    const mark = ok ? "✓ " : (opt ? "○ " : "✗ ");
+    chips.push(`<span class="chip ${cls}">${mark}${esc(label)}${opt && !ok ? " (opt)" : ""}</span>`);
+  }
+  return chips.length ? `<div class="chips">${chips.join("")}</div>` : "";
+}
+function workflowParamsHtml(s, wf) {
+  if (!wf || !wf.params || !Object.keys(wf.params).length) return "";
+  const cur = s.workflow_params || {};
+  const rows = Object.entries(wf.params).map(([k, spec]) => {
+    const label = k.replace(/_/g, " ");
+    const v = cur[k];
+    if (spec.type === "bool") {
+      const checked = v !== undefined ? !!v : !!spec.default;
+      return `<label class="check"><input type="checkbox" data-wfp="${esc(k)}" data-wfpt="bool"${checked ? " checked" : ""}> ${esc(label)}</label>`;
+    }
+    if (spec.type === "int" || spec.type === "float") {
+      const step = spec.type === "int" ? "1" : "0.05";
+      const val = v !== undefined ? v : "";
+      const min = spec.min !== undefined ? ` min="${esc(spec.min)}"` : "";
+      const max = spec.max !== undefined ? ` max="${esc(spec.max)}"` : "";
+      return `<label>${esc(label)} (default ${esc(spec.default)})<input type="number" step="${step}"${min}${max} data-wfp="${esc(k)}" data-wfpt="${esc(spec.type)}" value="${esc(val)}" placeholder="${esc(spec.default)}"></label>`;
+    }
+    return `<label>${esc(label)}<input data-wfp="${esc(k)}" data-wfpt="str" value="${esc(v ?? "")}" placeholder="${esc(spec.default ?? "")}"></label>`;
+  }).join("");
+  return `<div class="wfparams"><div style="font-size:11px;font-weight:600;color:var(--text)">Workflow settings (${esc(wf.id)})</div>${rows}</div>`;
+}
 function renderShotPanel() {
   const ed = $("editor"), s = B.shots[sel], T = times()[sel], bt = beat();
   if (!s.cam && s.camera) s.cam = {extra: s.camera};  // older shots: free-text camera lands in "extra" until edited
@@ -617,8 +730,35 @@ function renderShotPanel() {
   const durBtns = bt ? `<button data-dd="${-4 * bt}">-bar</button><button data-dd="${-bt}">-beat</button><button data-dd="${bt}">+beat</button><button data-dd="${4 * bt}">+bar</button>`
     : `<button data-dd="-1">-1s</button><button data-dd="-0.5">-.5</button><button data-dd="0.5">+.5</button><button data-dd="1">+1s</button>`;
   const speakers = (B.characters || []).map(x => x.id);
-  const takes = (s.takes || []).map(t => `<div>${esc(t.label || t.path)} ${s.pick === t.path ? "<b>(picked)</b>" : `<button data-pick="${esc(t.path)}">pick</button>`}
-     <video src="${fileUrl(t.path)}" controls muted preload="metadata"></video></div>`).join("");
+  const takes = (s.takes || []).map((t, ti) => ({t, ti})).reverse().map(({t, ti}) => `
+    <div class="takeitem">
+      <div class="takehead">
+        <b>${esc(t.label || t.path.split("/").pop())}</b>
+        ${t.workflow ? `<span class="tbadge">${esc(t.workflow)}</span>` : ""}
+        ${t.seed !== undefined && t.seed !== null ? `<span class="tbadge">s${esc(t.seed)}</span>` : ""}
+        ${t.seconds ? `<span class="tbadge">${(+t.seconds).toFixed(0)}s</span>` : ""}
+        ${s.pick === t.path ? `<span class="tbadge" style="color:var(--accent);border-color:var(--accent)">picked</span>` : `<button data-pick="${esc(t.path)}">Pick</button>`}
+        <button data-relight="${esc(t.path)}" title="set this take as reference video and switch workflow to relight-ltx23">Relight this take</button>
+        <button data-tdel="${ti}" style="margin-left:auto" title="remove take from this shot">Delete</button>
+      </div>
+      <video src="${fileUrl(t.path)}" controls muted preload="metadata"></video>
+    </div>`).join("");
+  const curWf = s.workflow ? wfOf(s.workflow) : null;
+  const wfSel = workflowSelectHtml(s.workflow || "");
+  const canRender = !!(SERVER.builtin_render || SERVER.render);
+  const renderTitle = !canRender ? "the server has no render command or workflows directory configured"
+    : !s.workflow ? "set a workflow first"
+    : (curWf && curWf.available === false ? `workflow unavailable: ${curWf.reason}` : `render this shot with ${s.workflow}`);
+  const activeStartM = modelOf(startModel(s)) || {};
+  const mpChecked = s.magic_prompt !== undefined ? !!s.magic_prompt : (B.magic_prompt !== undefined ? !!B.magic_prompt : true);
+  const ttsWf = wfOf("tts-elevenlabs-v4");
+  const ttsVoice = speakerVoice(s);
+  const ttsReady = !!(ttsWf && ttsWf.available && (s.dialogue || "").trim() && ttsVoice);
+  const ttsTitle = !ttsWf ? "tts-elevenlabs-v4 workflow not configured"
+    : !ttsWf.available ? `TTS unavailable: ${ttsWf.reason || "check ComfyUI and ELEVENLABS_API_KEY"}`
+    : !(s.dialogue || "").trim() ? "write dialogue first"
+    : !ttsVoice ? "set a speaker with an ElevenLabs voice id"
+    : "generate lossless dialogue audio via ElevenLabs v4 in ComfyUI";
   ed.innerHTML = `
     <div class="row"><label>Shot id<input data-k="id" value="${esc(s.id)}"></label>
       <label>Timing<input disabled value="${fmt(T[0])} – ${fmt(T[1])}"></label></div>
@@ -632,7 +772,7 @@ function renderShotPanel() {
     ${versionStrip(s, "end")}
     <div class="genrow">
       <select id="genCount" title="takes to queue, each with its own seed">${[1, 2, 4, 10].map(n => `<option${n === GEN_COUNT ? " selected" : ""}>${n}</option>`).join("")}</select>
-      <button id="genFrame" title="queue new start frames in ComfyUI (or the cloud model); every take is kept as a version">Queue ${GEN_COUNT} start on ${esc((modelOf(startModel(s)) || {}).label || startModel(s))}${startModel(s) !== shotModel(s) ? " (pack refs)" : ""} (${esc(B.frame_style === "photo" ? "photo" : "sketch")})</button>
+      <button id="genFrame" title="queue new start frames in ComfyUI (or the cloud model); every take is kept as a version">Queue ${GEN_COUNT} start on ${esc(activeStartM.label || startModel(s))}${startModel(s) !== shotModel(s) ? " (pack refs)" : ""} (${esc(B.frame_style === "photo" ? "photo" : "sketch")})</button>
       <button id="genEnd" title="queue end frames: each is an edit of the current start frame (same people, set and light), from the end frame prompt, else the last beat, else the action"${s.start_frame ? "" : " disabled"}>Queue ${GEN_COUNT} end on ${esc((modelOf(endModel(s)) || {}).label || endModel(s))}</button></div>
     <div class="genrow">
       <button id="pickFrame" title="see every version large, or pick an image from this board, the character packs or other boards">Pick image&hellip;</button>
@@ -640,24 +780,28 @@ function renderShotPanel() {
       <button id="annotateEnd" title="draw on the end frame and send it back for a revision"${s.end_frame ? "" : " disabled"}>&#9998; Annotate end</button></div>
     <div class="modelrow"><label>Frame model<select data-k="frame_model">${modelOptions(s.frame_model || "", true)}</select></label>
       ${(() => { const up = nextUp(shotModel(s)); return up ? `<button id="nextUp" title="move this shot one step up the ladder: ${esc(up.label)}">&uarr; ${esc(up.label)}</button>` : ""; })()}</div>
-    <div class="row">
-      ${SERVER.render ? `<button id="renderShot" title="${s.workflow ? "render this shot with " + esc(s.workflow) : "set a workflow first"}"${s.workflow ? "" : " disabled"}>Render shot</button>`
-        : `<button disabled title="the server has no render command (STORYBOARD_RENDER_CMD)">Render shot</button>`}</div>
-    <div id="jobLine" class="meta" style="color:var(--dim);font-size:11px"></div>
+    ${activeStartM.supports_magic_prompt ? `<label class="check"><input type="checkbox" id="shotMagicPrompt"${mpChecked ? " checked" : ""}> Magic Prompt (Ideogram 4.6 caption expansion)</label>` : ""}
+    <div class="renderrow">
+      <button id="renderShot" title="${esc(renderTitle)}"${canRender && s.workflow ? "" : " disabled"}>Render shot${s.workflow ? " · " + esc(s.workflow) : ""}</button>
+      <label>Seeds<input id="renderSeeds" data-k="seeds" value="${esc(s.seeds || "")}" placeholder="1"></label></div>
+    <div class="jobbar"><div id="jobLine" class="meta" style="color:var(--dim);font-size:11px"></div><button id="cancelJob" class="hidden" style="font-size:11px;padding:2px 8px">Cancel</button></div>
     ${field(s, "request", "Request for the agent (“new frame, lower angle”, “split in two”, “generate the line”)", "area", 2)}
     <div class="row">${field(s, "section", B.kind === "music" ? "Section" : "Scene")}${field(s, "location", "Location")}</div>
     ${field(s, "action", "Action (what happens)", "area", 2)}
     <div class="sect">${B.kind === "music" ? "Lyric &amp; audio" : "Dialogue &amp; audio"}</div>
     ${B.kind === "music" ? field(s, "lyric", "Lyric", "area", 2) : `<div class="row" style="grid-template-columns:130px 1fr">
-      <label>Speaker<select data-k="speaker">${opts(speakers, s.speaker)}</select></label>${field(s, "dialogue", "Dialogue / VO (the script)", "area", 2)}</div>`}
+      <label>Speaker<select data-k="speaker">${opts(speakers, s.speaker)}</select></label>${field(s, "dialogue", "Dialogue / VO (the script)", "area", 2)}</div>
+      <div class="quick"><button id="genTts" title="${esc(ttsTitle)}"${ttsReady ? "" : " disabled"}>Generate TTS</button></div>`}
     <div class="aslot" id="aslot">${s.audio ? `<audio controls src="${fileUrl(s.audio)}"></audio><button id="clrAudio" title="remove audio">&times;</button>`
       : `<span style="flex:1">${B.audio && B.audio.file ? "uses the board track" : "no audio"}: drop a file here or click</span>`}</div>
     <div class="sect">Production</div>
     <div class="row">
       <label>Lane<select data-p="lane">${Object.entries(LANES).map(([k, v]) => `<option value="${k}"${(s.lane || "A") === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
       <label>Motion profile<select data-p="motion"><option value="">default (${esc(shotMotion({lane: s.lane}))})</option>${MOTIONS.map(m => `<option${s.motion === m ? " selected" : ""}>${m}</option>`).join("")}</select></label></div>
-    <label>Workflow<input data-p="workflow" list="wfList" value="${esc(s.workflow || "")}" placeholder="e.g. dialogue-ltx25distilled"></label>
-    <datalist id="wfList">${WORKFLOWS.map(w => `<option value="${w}">`).join("")}</datalist>
+    <label>Workflow<select id="wfSelect">${wfSel.html}</select></label>
+    <input id="wfCustom" class="${wfSel.isCustom ? "" : "hidden"}" value="${esc(s.workflow || "")}" placeholder="custom workflow id (e.g. my-workflow)">
+    ${readinessChipsHtml(s, curWf)}
+    ${workflowParamsHtml(s, curWf)}
     ${outfitRow(s)}
     <label class="check"><input type="checkbox" data-p="landing_pose"${s.landing_pose ? " checked" : ""}> end frame is a deliberate landing pose (action shots)</label>
     <div class="aslot" id="refslot">${s.reference_video ? `<video src="${fileUrl(s.reference_video)}" muted controls style="flex:1;max-height:140px"></video><button id="clrRef" title="remove reference">&times;</button>`
@@ -676,7 +820,7 @@ function renderShotPanel() {
     ${field(s, "start_frame_prompt", "Start frame prompt", "area", 4)}
     ${field(s, "end_frame_prompt", "End frame prompt", "area", 3)}
     ${field(s, "motion_prompt", "Motion prompt (video)", "area", 3)}
-    <div class="row">${field(s, "backend", "Backend notes")}${field(s, "seeds", "Seeds")}</div>
+    ${field(s, "backend", "Backend notes")}
     ${field(s, "notes", "Notes", "area", 2)}
     <div class="row3"><button id="dup">Duplicate</button><button id="split">Split</button><button id="del">Delete</button></div>
     <div class="row"><button id="addAfter">+ Shot after</button><button id="clearFrames">Clear frames</button></div>
@@ -688,7 +832,35 @@ function renderShotPanel() {
     if (k === "id" && (!v || B.shots.some((o, j) => j !== sel && o.id === v))) { el.style.borderColor = "var(--bad)"; return; }
     el.style.borderColor = "";
     if (v === "" || (Array.isArray(v) && !v.length)) delete s[k]; else s[k] = v;
-    touch(); refreshCard(sel); if (k === "request") renderHeader(); if (k === "frame_model") renderSide();
+    touch(); refreshCard(sel);
+    if (k === "request") renderHeader();
+    if (k === "frame_model" || k === "speaker") renderSide();
+    if (k === "dialogue" && $("genTts")) $("genTts").disabled = !(ttsWf && ttsWf.available && (s.dialogue || "").trim() && speakerVoice(s));
+  });
+  if ($("shotMagicPrompt")) $("shotMagicPrompt").onchange = e => { s.magic_prompt = e.target.checked; touch(); };
+  if ($("genTts")) $("genTts").onclick = () => startJob({action: "tts", shots: [s.id]});
+  $("wfSelect").onchange = e => {
+    const v = e.target.value;
+    if (v === "__custom__") { $("wfCustom").classList.remove("hidden"); $("wfCustom").focus(); return; }
+    $("wfCustom").classList.add("hidden");
+    if (v) s.workflow = v; else delete s.workflow;
+    touch(); renderSide();
+  };
+  $("wfCustom").onchange = e => {
+    const v = e.target.value.trim().toLowerCase();
+    if (v) s.workflow = v; else delete s.workflow;
+    touch(); renderSide();
+  };
+  ed.querySelectorAll("[data-wfp]").forEach(el => el.onchange = () => {
+    const k = el.dataset.wfp, t = el.dataset.wfpt;
+    s.workflow_params = s.workflow_params || {};
+    if (t === "bool") s.workflow_params[k] = el.checked;
+    else if (el.value === "") delete s.workflow_params[k];
+    else if (t === "int") { const n = parseInt(el.value, 10); if (!isNaN(n)) s.workflow_params[k] = n; }
+    else if (t === "float") { const n = parseFloat(el.value); if (!isNaN(n)) s.workflow_params[k] = n; }
+    else s.workflow_params[k] = el.value;
+    if (!Object.keys(s.workflow_params).length) delete s.workflow_params;
+    touch();
   });
   ed.querySelectorAll("[data-p]").forEach(el => el.onchange = () => {
     const k = el.dataset.p;
@@ -717,6 +889,19 @@ function renderShotPanel() {
   ed.querySelectorAll("[data-dd]").forEach(b => b.onclick = () => { s.duration = Math.max(0.1, +((+s.duration) + (+b.dataset.dd)).toFixed(3)); touch(); renderAll(); });
   ed.querySelectorAll("[data-st]").forEach(b => b.onclick = () => { s.status = b.dataset.st; touch(); renderAll(); });
   ed.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => { s.pick = b.dataset.pick; s.status = "picked"; touch(); renderAll(); });
+  ed.querySelectorAll("[data-relight]").forEach(b => b.onclick = () => {
+    s.reference_video = b.dataset.relight; s.workflow = "relight-ltx23"; touch(); renderAll(); flash("ready to relight take");
+  });
+  ed.querySelectorAll("[data-tdel]").forEach(b => b.onclick = () => {
+    if (!b.dataset.armed) {
+      b.dataset.armed = "1"; b.textContent = "Click again"; b.style.borderColor = "var(--bad)";
+      setTimeout(() => { delete b.dataset.armed; b.textContent = "Delete"; b.style.borderColor = ""; }, 3000); return;
+    }
+    const ti = +b.dataset.tdel, rm = (s.takes || []).splice(ti, 1)[0];
+    if (rm && s.pick === rm.path) delete s.pick;
+    if (!(s.takes || []).length) delete s.takes;
+    touch(); renderAll();
+  });
   ed.querySelectorAll(".slot").forEach(sl => {
     wireDrop(sl, f => uploadTo(sel, sl.dataset.slot, f), "image/*", false, path => { setFrame(s, sl.dataset.slot, path, "dragged"); touch(); renderAll(); });
     const cur = sl.dataset.slot === "end" ? s.end_frame : s.start_frame;
@@ -745,8 +930,10 @@ function renderShotPanel() {
     if (!["approved", "rendered", "picked"].includes(s.status || "draft")) {
       showJobLine(`Render needs an approved shot: set ${s.id} to approved first.`); return;
     }
-    startJob({action: "render", shots: [s.id], seeds: (s.seeds || "1").toString().replace(/\s/g, "")});
+    const seedsVal = ($("renderSeeds") ? $("renderSeeds").value : (s.seeds || "1")).toString().replace(/\s/g, "") || "1";
+    startJob({action: "render", shots: [s.id], seeds: seedsVal});
   };
+  if ($("cancelJob")) $("cancelJob").onclick = cancelActiveJob;
   showJobLine();
 }
 function wireDrop(el, onFile, accept, noClick, onPath) {
@@ -763,6 +950,9 @@ function wireDrop(el, onFile, accept, noClick, onPath) {
 
 function renderBoardPanel() {
   const ed = $("editor"), a = B.audio || {};
+  const bm = modelOf(boardModel()) || {};
+  const ttsWf = wfOf("tts-elevenlabs-v4");
+  const ttsDirect = !!(ttsWf && ttsWf.available);
   const chars = (B.characters || []).map((c, i) => `<div class="charrow" data-ci="${i}">
       <input data-c="id" value="${esc(c.id)}" placeholder="ID"><input data-c="desc" value="${esc(c.desc || c.ref || "")}" placeholder="look / description">
       <input data-c="voice_id" value="${esc(c.voice_id || "")}" placeholder="ElevenLabs voice id"><button data-cdel="${i}">&times;</button></div>
@@ -778,6 +968,7 @@ function renderBoardPanel() {
       <label>Frame style<select data-b="frame_style"><option value="sketch"${B.frame_style !== "photo" ? " selected" : ""}>sketch (fast, for planning)</option>
         <option value="photo"${B.frame_style === "photo" ? " selected" : ""}>photo (for rendering)</option></select></label>
       <label>Frame model (default)<select data-b="frame_model">${modelOptions(boardModel(), false)}</select></label></div>
+    ${bm.supports_magic_prompt ? `<label class="check"><input type="checkbox" id="boardMagicPrompt"${B.magic_prompt !== false ? " checked" : ""}> Magic Prompt default (Ideogram 4.6 caption expansion)</label>` : ""}
     <label>Director's notes (the story, tone, what matters; the agent drafts shots from this)
       <textarea data-b="brief" rows="9">${esc(B.brief || "")}</textarea></label>
     ${field(B, "request", "Request for the agent (board level)", "area", 2).replace('data-k="request"', 'data-b="request"')}
@@ -786,8 +977,12 @@ function renderBoardPanel() {
       <button data-q="Add shots for the parts of the director's notes that aren't covered yet (keep the current shots).">Add missing shots</button>
       <button data-q="Make two alternative versions of this board as new boards (different coverage and pacing) so I can compare.">Make 2 variants</button>
       <button id="genMissing" title="run it now through ComfyUI">Generate missing frames now</button>
-      <button data-q="Generate the dialogue audio with ElevenLabs for every shot with dialogue and a speaker.">Generate dialogue audio</button>
+      ${ttsDirect ? `<button id="genBoardTts" title="generate dialogue audio via ElevenLabs v4 in ComfyUI now">Generate dialogue audio</button>`
+        : `<button data-q="Generate the dialogue audio with ElevenLabs for every shot with dialogue and a speaker.">Generate dialogue audio</button>`}
+      <button id="assembleCut" title="${SERVER.ffmpeg ? "stitch picked/latest takes (or frames) + audio into a cut MP4" : "ffmpeg is not installed on PATH"}"${SERVER.ffmpeg ? "" : " disabled"}>Assemble cut</button>
     </div>
+    <div class="jobbar"><div id="jobLine" class="meta" style="color:var(--dim);font-size:11px"></div><button id="cancelJob" class="hidden" style="font-size:11px;padding:2px 8px">Cancel</button></div>
+    ${B.reel ? `<div class="sect">Assembled cut</div><div class="reel"><div class="meta" style="color:var(--dim);font-size:11px">${esc(B.reel)}</div><video controls src="${fileUrl(B.reel)}"></video></div>` : ""}
     <label>Look (appended to every photo frame prompt: film stock, light, palette)<textarea data-b="look" rows="2">${esc(B.look || "")}</textarea></label>
     <div class="sect">Characters</div>
     <div class="chars">${chars}<button id="addChar">+ Character</button></div>
@@ -799,14 +994,18 @@ function renderBoardPanel() {
       <label>First beat (s)<input data-a="first_beat" type="number" step="0.01" value="${esc(a.first_beat || "")}"></label></div>` : ""}
     <div class="sect">Board</div>
     <div class="meta" style="color:var(--dim)">${esc(NAME)} · ${esc(B.width)}x${esc(B.height)} · rename or duplicate it from <a href="/">All boards</a>.
-      Hand approved shots to your renderer with <code>storyboard export ${esc(NAME)} --approved</code>.</div>
+      Hand approved shots to an external renderer with <code>storyboard export ${esc(NAME)} --approved</code>.</div>
     ${field(B, "notes", "Board notes", "area", 2)}`;
   ed.querySelectorAll("[data-b]").forEach(el => el.oninput = el.onchange = () => {
     const k = el.dataset.b; if (el.value) B[k] = el.value; else delete B[k];
-    touch(); renderHeader(); if (k === "kind") renderSide();
+    touch(); renderHeader(); if (k === "kind" || k === "frame_model") renderSide();
   });
+  if ($("boardMagicPrompt")) $("boardMagicPrompt").onchange = e => { B.magic_prompt = e.target.checked; touch(); };
   ed.querySelectorAll('[data-k="notes"]').forEach(el => el.oninput = () => { B.notes = el.value; touch(); });
   $("genMissing").onclick = e => paidGuard(e.target, B.shots.filter(x => !x.start_frame), () => startJob({action: "frames", missing: true}));
+  if ($("genBoardTts")) $("genBoardTts").onclick = () => startJob({action: "tts"});
+  if ($("assembleCut")) $("assembleCut").onclick = () => startJob({action: "assemble"});
+  if ($("cancelJob")) $("cancelJob").onclick = cancelActiveJob;
   ed.querySelectorAll("[data-q]").forEach(b => b.onclick = () => {
     B.request = B.request ? B.request + "\n" + b.dataset.q : b.dataset.q; touch(); renderHeader(); renderSide();
   });
@@ -841,6 +1040,7 @@ function renderBoardPanel() {
     B.audio = {...(B.audio || {}), file: p, offset: (B.audio || {}).offset || 0}; audio.src = fileUrl(p); audio.dataset.src = p; touch(); renderAll(); },
     "audio/*", !!a.file);
   if ($("clrBAudio")) $("clrBAudio").onclick = () => { delete B.audio; audio.src = ""; audio.dataset.src = ""; touch(); renderAll(); };
+  showJobLine();
 }
 function renameInShots(old, nu) {
   const cap = w => w.charAt(0) + w.slice(1).toLowerCase();
@@ -967,8 +1167,8 @@ document.addEventListener("keydown", e => {
 });
 window.addEventListener("beforeunload", () => { if (dirty) save(); });
 
-// ================= jobs (generate frames, render shots; run by the server one at a time)
-let JOBS = [], jobTimer = null;
+// ================= jobs (generate frames, render shots, TTS, assemble; run by the server one at a time)
+let JOBS = [], jobTimer = null, hadLiveJobs = false;
 async function startJob(body) {
   if (dirty) await save();  // the job reads the board from disk
   const r = await api("/api/jobs", {method: "POST", headers: {"Content-Type": "application/json"},
@@ -977,36 +1177,56 @@ async function startJob(body) {
   if (!r.ok) { showJobLine("Not started: " + j.error); return; }
   await pollJobs();
 }
+async function cancelActiveJob() {
+  const live = JOBS.filter(j => j.status === "running" || j.status === "queued");
+  if (!live.length) return;
+  const r = await api("/api/jobs/cancel", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({id: live[0].id})});
+  const j = await r.json();
+  if (!r.ok) { showJobLine("Cancel failed: " + j.error); return; }
+  await pollJobs();
+}
 async function pollJobs() {
   clearTimeout(jobTimer);
   try { JOBS = (await (await fetch("/api/jobs?b=" + encodeURIComponent(NAME))).json()).jobs; } catch (e) { return; }
+  const isLive = JOBS.some(j => j.status === "queued" || j.status === "running");
+  if (hadLiveJobs && !isLive && !dirty) await load(true);
+  hadLiveJobs = isLive;
   showJobLine();
-  if (JOBS.some(j => j.status === "queued" || j.status === "running")) jobTimer = setTimeout(pollJobs, 2000);
+  if (isLive) jobTimer = setTimeout(pollJobs, 2000);
 }
 function showJobLine(msg) {
-  const el = $("jobLine"); if (!el) return;
-  if (msg) { el.textContent = msg; return; }
+  const el = $("jobLine"), cancelBtn = $("cancelJob");
+  if (!el) return;
   const live = JOBS.filter(j => j.status === "queued" || j.status === "running");
+  if (cancelBtn) cancelBtn.classList.toggle("hidden", !live.length);
+  if (msg) { el.textContent = msg; return; }
   const last = JOBS[JOBS.length - 1];
   const j = live[0] || last;
   if (!j) { el.textContent = ""; return; }
-  const what = `${{frames: "Frames", revise: "Revision", render: "Render"}[j.action] || j.action} ${j.shots.length ? j.shots.join(", ") : "(missing)"}`;
+  const labels = {frames: "Frames", revise: "Revision", render: "Render", tts: "TTS", assemble: "Assemble cut"};
+  const scope = j.shots.length ? " " + j.shots.join(", ") : (j.action === "frames" ? " (missing)" : "");
+  const what = (labels[j.action] || j.action) + scope;
+  const prog = j.progress ? ` [${j.progress.current}/${j.progress.total} ${j.progress.shot}]` : "";
   const tail = (j.log || []).slice(-1)[0] || "";
-  el.textContent = `${what}: ${j.status}${live.length > 1 ? ` (+${live.length - 1} queued)` : ""}${tail ? " — " + tail : ""}`;
+  el.textContent = `${what}: ${j.status}${prog}${live.length > 1 ? ` (+${live.length - 1} queued)` : ""}${tail ? " — " + tail : ""}`;
 }
 
 // ================= frame models
-let MODELS = [];
+let MODELS = [], DEFAULT_MODEL = "moss-dmd", PACK_MODEL = "qwen21", RETIRED = ["zimage"];
 async function loadModels() {
-  try { MODELS = (await (await fetch("/api/models")).json()).models || []; } catch (e) { MODELS = []; }
+  try {
+    const j = await (await fetch("/api/models")).json();
+    MODELS = j.models || [];
+    if (j.default_model) DEFAULT_MODEL = j.default_model;
+    if (j.pack_model) PACK_MODEL = j.pack_model;
+    if (Array.isArray(j.retired)) RETIRED = j.retired;
+  } catch (e) { MODELS = []; }
 }
 const modelOf = id => MODELS.find(m => m.id === id);
-const RETIRED = ["zimage"];  // removed models: shots that still name one use the next choice
-const DEFAULT_MODEL = "moss-dmd";
 const boardModel = () => (B.frame_model && !RETIRED.includes(B.frame_model)) ? B.frame_model : DEFAULT_MODEL;
 const shotModel = s => (s.frame_model && !RETIRED.includes(s.frame_model)) ? s.frame_model : boardModel();
 // what actually runs (models.py): frames with character-pack references, and end frames, need a model that edits
-const PACK_MODEL = "qwen21";
 const canEdit = id => { const m = modelOf(id); return !!m && (m.kind === "cloud" || m.revise === "edit"); };
 const hasPacks = s => B.frame_style === "photo" && (B.characters || []).some(c => (s.characters || []).includes(c.id) && c.pack && PACKS.some(p => p.name === c.pack));
 const startModel = s => hasPacks(s) && !canEdit(shotModel(s)) ? PACK_MODEL : shotModel(s);
@@ -1135,6 +1355,8 @@ function openAnnotator(slot = "start") {
   const cur = shotModel(s);
   $("anModel").innerHTML = MODELS.map(m => `<option value="${esc(m.id)}"${m.id === cur ? " selected" : ""}${m.available ? "" : " disabled"}>` +
     esc(m.label + (m.kind === "cloud" ? ` · paid ~$${m.usd_per_image.toFixed(2)}` : " · local") + (m.available ? "" : " (not available)")) + `</option>`).join("");
+  $("anSnapback").checked = true;
+  $("anMagicPrompt").checked = false;
   $("an").classList.remove("hidden");
   const img = $("anImg"); img.onload = anSize; img.src = fileUrl(AN.src);
   anTool("box"); anList(); anModeHint();
@@ -1190,10 +1412,14 @@ function anList() {
 }
 function anModeHint() {
   const m = modelOf($("anModel").value) || {};
+  const extra = (m.supports_snapback ? " Supports Snapback pixel preservation." : "") +
+    (m.supports_magic_prompt ? " Magic Prompt optional." : "");
   $("anMode").textContent = m.revise === "inpaint"
     ? "MOSS repaints only the marked areas (without marks: the whole frame, lightly). Describe what should be there (\"a black handheld microphone in her right hand\"), not an instruction; it does not see the old prompt."
-    : "Edit model: it sees the frame and the marked copy and follows the numbered notes." + (m.kind === "cloud" ? " Paid." : "");
+    : "Edit model: it sees the frame and the marked copy and follows the numbered notes." + (m.kind === "cloud" ? " Paid." : "") + extra;
   $("anStrWrap").classList.toggle("hidden", m.revise !== "inpaint");
+  $("anSnapbackWrap").classList.toggle("hidden", !m.supports_snapback);
+  $("anMagicWrap").classList.toggle("hidden", !m.supports_magic_prompt);
 }
 $("anModel").onchange = anModeHint;
 $("anBox").onclick = () => anTool("box"); $("anPen").onclick = () => anTool("pen");
@@ -1230,9 +1456,11 @@ async function anSend(model, count) {
     const ap = AN.marks.length ? await upload(AN.shot, "annotated", new File([annot], "annotated.png")) : null;
     const mp = AN.marks.length ? await upload(AN.shot, "mask", new File([mask], "mask.png")) : null;
     if (AN.marks.length && (!ap || !mp)) throw new Error("upload failed");
-    const shotId = AN.shot, i = B.shots.findIndex(x => x.id === shotId);
+    const shotId = AN.shot, i = B.shots.findIndex(x => x.id === shotId), mObj = modelOf(model) || {};
     const revision = {source: AN.src, slot: AN.slot || "start", annotated: ap, mask: mp, model, count, keep_rest: $("anKeep").checked,
-      strength: +$("anStr").value, note: $("anNote").value.trim(), marks: AN.marks.map(k => ({text: k.text.trim(), box: k.box}))};
+      strength: +$("anStr").value, note: $("anNote").value.trim(), marks: AN.marks.map(k => ({text: k.text.trim(), box: k.box})),
+      ...(mObj.supports_magic_prompt ? {magic_prompt: $("anMagicPrompt").checked} : {}),
+      ...(mObj.supports_snapback ? {snapback: $("anSnapback").checked} : {})};
     const r = await api("/api/jobs", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({action: "revise", b: NAME, shots: [shotId], revision})});
     const j = await r.json();
@@ -1244,7 +1472,7 @@ async function anSend(model, count) {
 
 // ================= route
 // Older servers have no /api/server (404) and are stale by definition: they predate this check.
-let SERVER = {render: false};
+let SERVER = {render: false, builtin_render: false, workflows_dir_ok: false, ffmpeg: false};
 fetch("/api/server").then(r => r.ok ? r.json() : {stale: true}).then(j => {
   SERVER = j; if (B) renderSide();
   if (NAME) pollJobs();
@@ -1254,7 +1482,7 @@ fetch("/api/server").then(r => r.ok ? r.json() : {stale: true}).then(j => {
   document.body.prepend(bar);
 }).catch(() => {});
 NAME = new URLSearchParams(location.search).get("b") || "";
-if (NAME) { $("boardView").classList.remove("hidden"); Promise.all([loadModels(), loadPacks()]).then(load).then(poll); setInterval(loadModels, 60000); } else home();
+if (NAME) { $("boardView").classList.remove("hidden"); Promise.all([loadModels(), loadPacks(), loadWorkflows()]).then(load).then(poll); setInterval(() => { loadModels(); loadWorkflows(); }, 60000); } else home();
 </script>
 </body>
 </html>

@@ -18,6 +18,7 @@ Revising a frame (annotate it, send it back) works on every model, in one of two
 import base64
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -35,17 +36,21 @@ BUILTIN = {
     "moss": {"label": "MOSS-Image", "kind": "local", "graph": "moss_t2i.api.json", "revise": "inpaint",
              "note": "local, ~15 s; strongest local model at lettering (signs, posters)"},
     "qwen21": {"label": "Qwen-Image 2.1", "kind": "local", "graph": "qwen21_t2i.api.json", "revise": "edit",
-               "edit_graph": "qwen21_edit.api.json",
+               "edit_graph": "qwen21_edit.api.json", "max_refs": 2,
                "note": "local, ~10 s; best identity from references, follows edit instructions loosely"},
+    "ideogram46": {"label": "Ideogram 4.6 Dev", "kind": "local", "graph": "ideogram46_t2i.api.json", "revise": "edit",
+                   "edit_graph": "ideogram46_edit.api.json", "max_refs": 5, "ref_tag": "@Image{i}",
+                   "supports_magic_prompt": True, "supports_snapback": True,
+                   "note": "local, ~10 s; Magic Prompt, Snapback edits and up to 5 references (@Image1-@Image5)"},
     "gpt-flare": {"label": "GPT image 2.6 flare", "kind": "cloud", "provider": "openai", "model": "gpt-image-2.6-flare",
-                  "env": "OPENAI_API_KEY", "usd_per_image": 0.05, "revise": "edit",
+                  "env": "OPENAI_API_KEY", "usd_per_image": 0.05, "revise": "edit", "max_refs": 4,
                   "note": "paid, ~12 s; when the local frames are not good enough"},
     "gpt-sunburst": {"label": "GPT image 2.6 sunburst", "kind": "cloud", "provider": "openai",
                      "model": "gpt-image-2.6-sunburst", "env": "OPENAI_API_KEY", "usd_per_image": 0.05, "revise": "edit",
-                     "note": "paid, ~40 s; last step when flare is not good enough"},
+                     "max_refs": 4, "note": "paid, ~40 s; last step when flare is not good enough"},
 }
 # cheap to expensive: the page's "next model up" button follows this order
-LADDER = ["moss-dmd", "moss", "qwen21", "gpt-flare", "gpt-sunburst"]
+LADDER = ["moss-dmd", "moss", "qwen21", "ideogram46", "gpt-flare", "gpt-sunburst"]
 # OpenAI image pricing per token (input text, input image, output image), USD; output tokens dominate.
 OPENAI_RATES = (5e-6, 8e-6, 30e-6)
 
@@ -53,6 +58,8 @@ OPENAI_RATES = (5e-6, 8e-6, 30e-6)
 LOADERS = {"UNETLoader": "unet_name", "CLIPLoader": "clip_name", "VAELoader": "vae_name",
            "CheckpointLoaderSimple": "ckpt_name", "LoraLoader": "lora_name", "LoraLoaderModelOnly": "lora_name",
            "DualCLIPLoader": ("clip_name1", "clip_name2")}
+MODEL_EXT_RE = re.compile(r"\.(?:safetensors|sft|pt|pth|ckpt|bin|gguf|onnx)$", re.IGNORECASE)
+MEDIA_LOADERS = frozenset({"LoadImage", "LoadAudio", "LoadVideo", "LoadImageMask"})
 
 
 def registry():
@@ -78,17 +85,86 @@ def graph_template(entry, key="graph"):
     return json.loads(p.read_text(encoding="utf-8"))
 
 
+def extract_choices(spec):
+    """Extract combo choices from a ComfyUI /object_info input spec: supports both v1 ([choices, ...]) and v3
+    IO.Combo (["COMBO", {"options": [...]}]). Returns a set of strings, or None if the input is not a combo."""
+    if not isinstance(spec, list) or not spec:
+        return None
+    if isinstance(spec[0], list):
+        return {str(x) for x in spec[0]}
+    if len(spec) >= 2 and isinstance(spec[1], dict) and isinstance(spec[1].get("options"), list):
+        return {str(x) for x in spec[1]["options"]}
+    return None
+
+
+def _norm_model(name):
+    return str(name).replace("\\", "/")
+
+
+def _has_choice(val, choices):
+    if val in choices:
+        return True
+    nv = _norm_model(val)
+    return any(_norm_model(c) == nv for c in choices)
+
+
 def required_files(template):
+    """Collect model files referenced by a ComfyUI API graph: loader inputs plus any string inputs ending in known
+    model weight extensions (skipping media loaders and user-bound in_* inputs)."""
     out = {}
     if template is None:
         return out
     for node in template.values():
-        keys = LOADERS.get(node.get("class_type"))
+        cls = node.get("class_type", "")
+        title = (node.get("_meta") or {}).get("title", "")
+        if cls in MEDIA_LOADERS or title.startswith("in_"):
+            continue
+        inp = node.get("inputs") or {}
+        keys = LOADERS.get(cls)
         for k in ([keys] if isinstance(keys, str) else keys or []):
-            v = node["inputs"].get(k)
-            if isinstance(v, str):
-                out[(node["class_type"], k, v)] = v
+            v = inp.get(k)
+            if isinstance(v, str) and not k.startswith("in_"):
+                out[(cls, k, v)] = v
+        for k, v in inp.items():
+            if not k.startswith("in_") and isinstance(v, str) and MODEL_EXT_RE.search(v):
+                out[(cls, k, v)] = v
     return out
+
+
+def inspect_graph(graph, info):
+    """Check an API graph against a ComfyUI /object_info dict for missing node class_types and missing model files.
+
+    Supports both ComfyUI v1 combo lists (spec[0]) and ComfyUI v3 IO.Combo (spec[1]["options"]), scanning string
+    inputs ending in .safetensors/.sft/.pt/.pth/.ckpt/.bin/.gguf/.onnx (plus LOADERS) while skipping user media
+    nodes (LoadImage/LoadAudio/LoadVideo) and in_* inputs. Returns {"missing_nodes": [...], "missing_models": [...]}.
+    """
+    missing_nodes, missing_models = set(), set()
+    if not graph:
+        return {"missing_nodes": [], "missing_models": []}
+    for node in graph.values():
+        cls = node.get("class_type")
+        if not cls:
+            continue
+        node_info = info.get(cls)
+        if not node_info:
+            missing_nodes.add(cls)
+            continue
+        title = (node.get("_meta") or {}).get("title", "")
+        if cls in MEDIA_LOADERS or title.startswith("in_"):
+            continue
+        raw_inp = node_info.get("input") or {}
+        specs = {**(raw_inp.get("optional") or {}), **(raw_inp.get("required") or {})}
+        loader_keys = LOADERS.get(cls)
+        loader_set = {loader_keys} if isinstance(loader_keys, str) else set(loader_keys or ())
+        for k, v in (node.get("inputs") or {}).items():
+            if k.startswith("in_") or not isinstance(v, str):
+                continue
+            if k not in loader_set and not MODEL_EXT_RE.search(v):
+                continue
+            choices = extract_choices(specs.get(k))
+            if choices is not None and not _has_choice(v, choices):
+                missing_models.add(v)
+    return {"missing_nodes": sorted(missing_nodes), "missing_models": sorted(missing_models)}
 
 
 class Checker:
@@ -97,12 +173,27 @@ class Checker:
     def __init__(self, comfy_url, ttl=30):
         self.comfy_url, self.ttl, self._at, self._cache = comfy_url.rstrip("/"), ttl, 0, None
 
+    def _fetch_all_info(self, info):
+        if info.get("__err__"):
+            raise OSError("ComfyUI is not reachable")
+        if "__all__" not in info:
+            try:
+                with urllib.request.urlopen(f"{self.comfy_url}/object_info", timeout=15) as r:
+                    data = json.loads(r.read())
+            except (urllib.error.URLError, OSError, ValueError):
+                info["__err__"] = True
+                raise
+            info.update(data)
+            info["__all__"] = True
+
     def _choices(self, cls, key, info):
         if cls not in info:
             with urllib.request.urlopen(f"{self.comfy_url}/object_info/{cls}", timeout=10) as r:
                 info[cls] = json.loads(r.read()).get(cls, {})
-        spec = info[cls].get("input", {}).get("required", {}).get(key)
-        return set(spec[0]) if spec and isinstance(spec[0], list) else set()
+        raw_inp = info[cls].get("input") or {}
+        spec = (raw_inp.get("required") or {}).get(key) or (raw_inp.get("optional") or {}).get(key)
+        choices = extract_choices(spec)
+        return choices if choices is not None else set()
 
     def check(self, model_id, entry, info):
         if entry.get("kind") == "cloud":
@@ -111,14 +202,32 @@ class Checker:
         if not entry.get("graph"):
             return False, "no graph"
         try:
-            files = {**required_files(graph_template(entry)), **required_files(graph_template(entry, "edit_graph"))}
+            t_main = graph_template(entry)
+            t_edit = graph_template(entry, "edit_graph")
         except (OSError, ValueError) as e:
             return False, f"graph unreadable: {e}"
+        # Keep subclasses overriding _choices (e.g. unit-test fakes) working directly.
+        if type(self)._choices is not Checker._choices:
+            files = {**required_files(t_main), **required_files(t_edit)}
+            try:
+                missing = [f for (cls, key, *_), f in files.items() if not _has_choice(f, self._choices(cls, key, info))]
+            except (urllib.error.URLError, OSError, ValueError):
+                return False, "ComfyUI is not reachable"
+            return (False, "missing in ComfyUI: " + ", ".join(missing)) if missing else (True, "")
         try:
-            missing = [f for (cls, key, *_), f in files.items() if f not in self._choices(cls, key, info)]
+            self._fetch_all_info(info)
         except (urllib.error.URLError, OSError, ValueError):
             return False, "ComfyUI is not reachable"
-        return (False, "missing in ComfyUI: " + ", ".join(missing)) if missing else (True, "")
+        r1 = inspect_graph(t_main, info)
+        r2 = inspect_graph(t_edit, info) if t_edit else {"missing_nodes": [], "missing_models": []}
+        miss_nodes = sorted(set(r1["missing_nodes"]) | set(r2["missing_nodes"]))
+        miss_models = sorted(set(r1["missing_models"]) | set(r2["missing_models"]))
+        parts = []
+        if miss_nodes:
+            parts.append("missing nodes in ComfyUI: " + ", ".join(miss_nodes))
+        if miss_models:
+            parts.append("missing in ComfyUI: " + ", ".join(miss_models))
+        return (False, "; ".join(parts)) if parts else (True, "")
 
     def all(self):
         if self._cache is not None and time.time() - self._at < self.ttl:
@@ -129,6 +238,10 @@ class Checker:
             out.append({"id": k, "label": v.get("label", k), "kind": v.get("kind"), "note": v.get("note", ""),
                         "usd_per_image": v.get("usd_per_image", 0) if v.get("kind") == "cloud" else 0,
                         "revise": v.get("revise", "inpaint" if v.get("kind") == "local" else "edit"),
+                        "max_refs": v.get("max_refs", 4 if v.get("kind") == "cloud" else (2 if v.get("edit_graph") else 0)),
+                        "ref_tag": v.get("ref_tag", ""),
+                        "supports_magic_prompt": bool(v.get("supports_magic_prompt", False)),
+                        "supports_snapback": bool(v.get("supports_snapback", False)),
                         "rank": LADDER.index(k) if k in LADDER else len(LADDER),
                         "available": ok, "reason": why})
         out.sort(key=lambda m: m["rank"])

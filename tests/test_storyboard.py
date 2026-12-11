@@ -15,7 +15,8 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
-        self.cfg = bd.Config.from_env(root=root, boards=root / "storyboards", comfy_url="http://127.0.0.1:1")
+        self.cfg = bd.Config.from_env(root=root, boards=root / "storyboards", comfy_url="http://127.0.0.1:1",
+                                      workflows_dir="")
 
     def tearDown(self):
         self.tmp.cleanup()

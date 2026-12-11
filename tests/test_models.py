@@ -46,8 +46,9 @@ class ModelTests(unittest.TestCase):
 
     def test_ladder_cheap_to_expensive(self):
         ids = [m["id"] for m in FakeChecker([]).all()]
-        self.assertEqual(ids[:5], ["moss-dmd", "moss", "qwen21", "gpt-flare", "gpt-sunburst"])
-        self.assertEqual(fm.next_up("qwen21"), "gpt-flare")
+        self.assertEqual(ids[:6], ["moss-dmd", "moss", "qwen21", "ideogram46", "gpt-flare", "gpt-sunburst"])
+        self.assertEqual(fm.next_up("qwen21"), "ideogram46")
+        self.assertEqual(fm.next_up("ideogram46"), "gpt-flare")
         self.assertEqual(fm.next_up("gpt-flare"), "gpt-sunburst")
         self.assertIsNone(fm.next_up("gpt-sunburst"))
 
