@@ -1,0 +1,20 @@
+{
+ "_note": "which shots get the rain layer (layers/rain.py), one angle and weight per scene; 'where' is relative to the work folder",
+ "SHOT01": {
+  "angle": 5,
+  "heavy": 1.0,
+  "gain": 0.8,
+  "front": true,
+  "blur": 2.0,
+  "dim": 0.9
+ },
+ "SHOT03": {
+  "angle": 6,
+  "heavy": 0.45,
+  "gain": 0.7,
+  "where": "masks/roof_opening.png"
+ },
+ "SHOT04": {
+  "by_hand": true
+ }
+}

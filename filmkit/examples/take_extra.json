@@ -1,0 +1,25 @@
+[
+ {
+  "name": "BG_SHOT01",
+  "start": "storyboards/my_board/frames/SHOT01_plate.png",
+  "secs": 5.0,
+  "beats": "The rain-soaked alley behind: the lamp flickers, water runs down the wall, a car's lights sweep past at the far end. The camera is locked off.",
+  "sound": "Rain on the street.",
+  "seed": 7
+ },
+ {
+  "name": "SHOT02_lights_out",
+  "start": "storyboards/my_board/frames/SHOT02.png",
+  "secs": 4.4,
+  "beats": "The man at the desk looks up as the room's lights cut out; only the red emergency lamp stays on.",
+  "guides": [
+   [
+    "storyboards/my_board/frames/SHOT02_dark.png",
+    2.0
+   ]
+  ],
+  "loras": [
+   "better_motion_h3_lora_v1_500.safetensors=0.4"
+  ]
+ }
+]

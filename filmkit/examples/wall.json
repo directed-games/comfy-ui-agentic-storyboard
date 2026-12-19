@@ -1,0 +1,137 @@
+{
+ "_note": "Example config for layers/screenwall.py (a wall of screens playing footage). Paths are relative to this file's folder, then the board's output folder, then the root.",
+ "size": [
+  1280,
+  720
+ ],
+ "plate": "shoot/SHOT06.png",
+ "plate_take": "takes/extra/SHOT06_room_s7.mp4",
+ "wake": 12,
+ "wall": {
+  "cols": 8,
+  "rows": 5,
+  "quad": [
+   [
+    44,
+    40
+   ],
+   [
+    1232,
+    52
+   ],
+   [
+    1228,
+    634
+   ],
+   [
+    48,
+    628
+   ]
+  ],
+  "cell": 160,
+  "bezel": 4
+ },
+ "feeds": [
+  {
+   "src": "takes/extra/FEED_street_s7.mp4",
+   "fx": 0.45,
+   "fy": 0.5,
+   "zoom": 1.0
+  },
+  {
+   "src": "takes/extra/FEED_office_s7.mp4",
+   "fx": 0.5,
+   "fy": 0.4,
+   "zoom": 1.8
+  },
+  {
+   "src": "shoot/feeds/a_man_in_a_tan_raincoat.png",
+   "fx": 0.5,
+   "fy": 0.42,
+   "zoom": 1.0
+  }
+ ],
+ "switch_to": [
+  {
+   "src": "takes/extra/FEED_street_s7.mp4",
+   "fx": 0.6,
+   "fy": 0.45,
+   "zoom": 2.2
+  }
+ ],
+ "block": {
+  "src": "takes/SHOT05_lipsync_s7.mp4",
+  "lead_in": 0.6,
+  "cols": [
+   2,
+   4
+  ],
+  "rows": [
+   2,
+   4
+  ],
+  "fit": "face",
+  "head_span": 3.3,
+  "eye_y": 0.36
+ },
+ "timing": {
+  "start": 0.125,
+  "step": "16th",
+  "song_in": 61.2,
+  "single": 6,
+  "then": 3
+ },
+ "changes": [
+  {
+   "at": 4.0,
+   "to": "plate",
+   "from": "block",
+   "per_step": 11,
+   "step_k": 0.5
+  },
+  {
+   "at": 6.1,
+   "to": "picture",
+   "src": "shoot/one_photograph.png",
+   "from": [
+    840,
+    400
+   ],
+   "per_step": 10,
+   "snap": true
+  }
+ ],
+ "foreground": {
+  "rect": [
+   785,
+   345,
+   110,
+   345
+  ]
+ },
+ "push": {
+  "zoom": 1.06,
+  "centre": [
+   840,
+   470
+  ]
+ },
+ "look": {
+  "grey": 0.5,
+  "tint": [
+   1.06,
+   1.0,
+   0.92
+  ]
+ },
+ "outputs": [
+  {
+   "path": "cut/post/SHOT05.mp4",
+   "frames": 96
+  },
+  {
+   "path": "cut/post/SHOT06.mp4",
+   "frames": 120
+  }
+ ]
+}

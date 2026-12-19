@@ -1,0 +1,569 @@
+{
+ "_note": "Example film config (filmkit/README.md, 'The film's own config'). Copy to <work>/film.json and replace every shot id, person and sentence with your film's. Every section is optional.",
+ "graphs": {
+  "movement": "movement-pikah3",
+  "lipsync": "dialogue-h3",
+  "ltx_lipsync": "dialogue-ltx25distilled"
+ },
+ "style": "Photorealistic live-action feature film, shot on 35mm film, anamorphic, hard practical light, film grain. Real people moving with real weight and speed.",
+ "sound": "The room.",
+ "motion_lora": "better_motion_h3_lora_v1_500.safetensors",
+ "takes": {
+  "SHOT01": {
+   "secs": 5.5,
+   "speed": 1.0,
+   "loras": [],
+   "beats": "The camera drifts slowly forward over the wet rooftops the whole time. From the first moment a searchlight beam sweeps steadily across the roofs. A few windows go dark."
+  },
+  "SHOT02": {
+   "secs": 4.5,
+   "speed": 1.3,
+   "loras": [
+    0.6
+   ],
+   "beats": "Instantly the woman in a grey coat bursts out of the doorway and sprints out of the picture to the right in two hard strides, a laptop clutched to her chest. The camera is locked off."
+  },
+  "SHOT03": {
+   "secs": 3.7,
+   "speed": 1.0,
+   "loras": [
+    "better_motion_h3_lora_v1_500.safetensors=0.4"
+   ],
+   "beats": "The man in the tan raincoat walks slowly toward the camera down the aisle, one hand trailing along the shelves. A strip light flickers. The camera is locked off."
+  }
+ },
+ "look_shots": [
+  "SHOT04",
+  "SHOT05"
+ ],
+ "frames": {
+  "model": "ideogram46",
+  "pack": "example_pack"
+ },
+ "shoot": {
+  "look": "Feature film still: 35mm film stock, anamorphic lens, soft natural light, gentle contrast, muted colours{accent}, fine film grain, present-day town. Every screen and sign in the picture is blank: no writing anywhere.",
+  "accents": {
+   "warm": " with warm lamp light from one window",
+   "red": " with one red neon sign, unlit letters"
+  },
+  "format": "wide 16:9 landscape",
+  "people": {
+   "LEAD": {
+    "words": "the woman of reference images {k} to {n} - exactly her: her face, shoulder-length auburn hair, green eyes and freckles{outfit}",
+    "refs": [
+     "LEAD_master.png",
+     "LEAD_three_quarter.png"
+    ],
+    "outfits": {
+     "coat": {
+      "words": "; she wears the grey coat of the outfit reference, open over a blue jumper",
+      "ref": "outfit_grey_coat.png"
+     }
+    }
+   },
+   "MAN": {
+    "words": "the man of reference image {k} (exactly his face, wavy brown hair and a short brown beard) in a tan raincoat",
+    "refs": [
+     "MAN.png"
+    ]
+   }
+  },
+  "groups": {
+   "lead": [
+    "SHOT02"
+   ]
+  },
+  "shots": {
+   "SHOT01": {
+    "prompt": "Low angle from the wet pavement of an empty street at night in the rain: a row of closed shops, one lit window, puddles mirroring it.",
+    "refs": []
+   },
+   "SHOT02": {
+    "prompt": "A medium close-up of {cast[0]}, standing in a dark doorway on a rainy street at night, looking past the lens.",
+    "cast": [
+     "LEAD:coat"
+    ],
+    "accent": "warm"
+   },
+   "SHOT03": {
+    "prompt": "An empty office at night: {cast[0]} stands at the window with his back to us, the city lights below.",
+    "refs": [],
+    "cast": [
+     "MAN"
+    ],
+    "accent": "red"
+   }
+  }
+ },
+ "cast": {
+  "size": [
+   1120,
+   1408
+  ],
+  "poses": {
+   "STILL": "standing square to the camera, feet apart, perfectly still",
+   "TURN": "standing turned three-quarters to the left with the weight on one leg and both hands pushed into the pockets, elbows bent, the head turned back to look into the lens"
+  },
+  "head_box": {
+   "MAN": [
+    0.3,
+    0.0,
+    0.7,
+    0.215
+   ]
+  },
+  "people": {
+   "LEAD": {
+    "who": "a woman of about 30 with shoulder-length auburn hair, green eyes and freckles",
+    "clothes": "exactly the coat in @Image1: a grey coat, open over a blue jumper and jeans",
+    "clothes_ref": "look/grey_coat_neck_down.png"
+   },
+   "MAN": {
+    "who": "a man of about 40 with wavy brown hair and a short brown beard",
+    "clothes": "a tan raincoat over a white shirt and dark trousers",
+    "pose": "STILL"
+   },
+   "MAN_B": {
+    "who": "a man of about 40 with wavy brown hair and a short brown beard",
+    "clothes": "a brown corduroy jacket over a checked shirt",
+    "face": "MAN",
+    "pose": "STILL"
+   }
+  }
+ },
+ "layers": {
+  "_note": "layered lipsync shots (layers/layers.py): all keys optional",
+  "SHOT01": {
+   "hold_level": true,
+   "bg_at": 0.0
+  },
+  "SHOT02": {
+   "others": true
+  },
+  "SHOT03": {
+   "own_light": 0.92,
+   "relight": {
+    "temp": 0.9,
+    "sat": 0.78,
+    "gain": 0.8,
+    "wrap": 1.0
+   }
+  }
+ },
+ "persons": {
+  "_note": "multi-person shots (layers/persons.py): one take per person, stacked back to front; the first layer is the base",
+  "SHOT04": {
+   "secs": 5.0,
+   "layers": [
+    {
+     "name": "lead",
+     "keep": "the woman in the grey coat at the left",
+     "gone": "the man in the tan raincoat at the right",
+     "behind": "the brick wall of the alley and the lamp on it",
+     "beats": "She looks up at the lamp, then turns her head slowly to the right.",
+     "sound": "Rain on the street, a distant car.",
+     "seed": 7
+    },
+    {
+     "name": "second",
+     "keep": "the man in the tan raincoat at the right",
+     "gone": "the woman in the grey coat at the left",
+     "behind": "the brick wall of the alley and the parked van",
+     "beats": "He shifts his weight and glances at the van.",
+     "sound": "Rain on the street.",
+     "shade": true
+    }
+   ]
+  },
+  "SHOT05": {
+   "secs": 6.0,
+   "sigmas": "0.45,0.2,0.0",
+   "faces_under": 120,
+   "layers": [
+    {
+     "name": "room",
+     "keep": "the empty room and the man at the desk at the back",
+     "gone": "the two people in front",
+     "behind": "the desk and the window behind it",
+     "beats": "The man at the desk types and looks at his screen."
+    },
+    {
+     "name": "pair",
+     "keep": "the two people in front, the one handing over a folder and the one taking it",
+     "gone": "the man at the desk at the back",
+     "behind": "the window and the blinds",
+     "beats": "One hands the folder over; the other takes it and opens it.",
+     "tall": 0.4
+    },
+    {
+     "name": "voice",
+     "keep": "the woman in the grey coat in front",
+     "gone": "everyone else",
+     "behind": "the room behind her",
+     "beats": "She speaks to the camera.",
+     "lip": "h3"
+    }
+   ]
+  }
+ },
+ "persons_lora": [
+  "better_motion_h3_lora_v1_500.safetensors=0.5"
+ ],
+ "plates": {
+  "subject": "the woman in the foreground (the one in the grey coat)",
+  "shots": {
+   "SHOT01": {
+    "behind": "the wet brick wall of the alley and the rain falling through the lamp's light",
+    "keep": "Keep the parked van at the left exactly as it is."
+   },
+   "SHOT02": {
+    "behind": "the shelves of the shop and the lit sign over the door"
+   }
+  }
+ },
+ "dry": {
+  "SHOT01": "The pale shaft of light from the roof stays, with its haze.",
+  "SHOT03": "The small lamps on the stalls stay lit."
+ },
+ "hingedrop": {
+  "_": "per shot: the thing that swings down on its hinge, traced by hand in pixels of the --size picture",
+  "SHOT01": {
+   "_": "a camera housing on a pole, hinged at its bracket",
+   "head": [
+    [
+     612,
+     214
+    ],
+    [
+     748,
+     198
+    ],
+    [
+     760,
+     236
+    ],
+    [
+     742,
+     262
+    ],
+    [
+     618,
+     270
+    ],
+    [
+     604,
+     240
+    ]
+   ],
+   "front": [
+    [
+     700,
+     226
+    ],
+    [
+     716,
+     226
+    ],
+    [
+     716,
+     300
+    ],
+    [
+     700,
+     300
+    ]
+   ],
+   "front_disc": [
+    708,
+    232,
+    9
+   ],
+   "fill": [
+    -24,
+    0
+   ]
+  }
+ },
+ "passby": {
+  "_": "per shot: the passer-by's edge on hand-traced take frames; x as fractions of the width at the top, 1/4, 1/2, 3/4 and bottom",
+  "SHOT02": {
+   "right": {
+    "180": [
+     0.0,
+     0.0,
+     0.04,
+     0.06,
+     0.05
+    ],
+    "184": [
+     0.12,
+     0.16,
+     0.21,
+     0.23,
+     0.2
+    ],
+    "188": [
+     0.34,
+     0.39,
+     0.45,
+     0.47,
+     0.44
+    ],
+    "192": [
+     0.62,
+     0.7,
+     0.78,
+     0.8,
+     0.76
+    ]
+   },
+   "left": {
+    "192": [
+     0.0,
+     0.02,
+     0.04,
+     0.05,
+     0.03
+    ]
+   },
+   "bias": -0.015,
+   "soft": 14
+  }
+ },
+ "cut": {
+  "size": [
+   1280,
+   720
+  ],
+  "grain": 2.6,
+  "shots": {
+   "SHOT03": {
+    "start": 1.9,
+    "speed": 1.0,
+    "note": "a calm rising camera at its own pace, ending on its widest view"
+   },
+   "SHOT05": {
+    "start": 0.38,
+    "speed": 1.1,
+    "note": "the cabinet stops on the beat at 4.0 s of the take"
+   },
+   "SHOT06": {
+    "peak_at": 0.6,
+    "speed": 1.3,
+    "note": "the impact lands 0.6 s into the shot"
+   },
+   "SHOT08": {
+    "start": 0.0,
+    "window": "0.1,0.05,1.2",
+    "hold": false
+   }
+  }
+ },
+ "fx": {
+  "size": [
+   1280,
+   720
+  ],
+  "pump": {
+   "sections": {
+    "CHORUS 1": 0.5,
+    "CHORUS 2": 0.75,
+    "FINAL CHORUS": 1.0
+   },
+   "ride": {
+    "BREAKDOWN": [
+     150.0,
+     165.5
+    ]
+   },
+   "off": [
+    "SHOT07"
+   ],
+   "fade_out": [
+    "SHOT20"
+   ],
+   "hue": 30
+  },
+  "punch": [
+   "SHOT09",
+   "SHOT10"
+  ],
+  "tear_in": {
+   "SHOT03": 3,
+   "SHOT11": {
+    "frames": 2,
+    "weak": 0.5
+   }
+  },
+  "dissolve_in": {
+   "SHOT14": 6
+  },
+  "burn_in": {
+   "SHOT04": 5
+  },
+  "glitch": [
+   {
+    "shot": "SHOT04",
+    "at": 76.8
+   },
+   {
+    "shot": "SHOT05"
+   }
+  ],
+  "collapse_out": {
+   "SHOT08": 10
+  },
+  "fade_up": {
+   "SHOT01": 1.76
+  },
+  "lid_out": {
+   "SHOT02": 3
+  },
+  "to_black": {
+   "SHOT06": {
+    "from": 6,
+    "frames": 3
+   }
+  },
+  "black": [
+   {
+    "shot": "SHOT07",
+    "until": 98.2
+   },
+   {
+    "shot": "SHOT19",
+    "from": 226.2
+   }
+  ],
+  "super": {
+   "shot": "SHOT01",
+   "words": "SOMEWHERE SOON",
+   "year": "",
+   "words_at_beats": 1,
+   "year_at_beats": 3
+  },
+  "surveillance": {
+   "SHOT03": {
+    "mode": "lock",
+    "lines": [
+     "FACE ENROLLED",
+     "STATUS: UNDER REVIEW",
+     "LOCATE"
+    ],
+    "front_matte": "output/storyboards/my_board/cut/layers/SHOT03_front_matte.mp4",
+    "front_at": [
+     700,
+     180
+    ]
+   },
+   "SHOT11": {
+    "mode": "search",
+    "ref": "storyboards/my_board/refs/LEAD_head.png",
+    "design_frames": 62,
+    "lines": [
+     "MATCH 99%",
+     "IDENTITY NOT FOUND",
+     "MATCH 97%",
+     "NOT FOUND"
+    ]
+   }
+  },
+  "bars": {
+   "skip": [
+    "SHOT01"
+   ],
+   "open": {
+    "shot": "SHOT15",
+    "seconds": 1.765
+   }
+  }
+ },
+ "filmclips": {
+  "from_film": [
+   "SHOT01",
+   "SHOT03"
+  ]
+ },
+ "post_beat": 0.4412,
+ "post": {
+  "SHOT02": {
+   "kind": "title",
+   "picture": "storyboards/my_board/takes/extra/SHOT02_street_s7.mp4",
+   "start": 1.35,
+   "title_y": 165,
+   "push": 1.03,
+   "at": [
+    0.5,
+    0.55
+   ],
+   "tear_at": [
+    20.3
+   ],
+   "lines": [
+    {
+     "text": "A TITLE",
+     "size": 42,
+     "dy": -36,
+     "at": 0.05,
+     "whole_in": 0.5
+    },
+    {
+     "text": "an artist",
+     "size": 28,
+     "dy": 22,
+     "at_beats": 2,
+     "per": 0.02
+    }
+   ]
+  },
+  "SHOT12": {
+   "kind": "spread",
+   "shots": [
+    "SHOT12",
+    "SHOT13"
+   ],
+   "take": "SHOT12_aerial",
+   "from": 0.8,
+   "seeds": [
+    [
+     532,
+     348,
+     155.5
+    ],
+    [
+     637,
+     281,
+     156.1
+    ]
+   ],
+   "spread_at": 156.4,
+   "zoom": [
+    1.58,
+    1.3
+   ],
+   "gain": 1.7
+  },
+  "SHOT16": {
+   "kind": "black"
+  },
+  "SHOT21": {
+   "kind": "card",
+   "lines": [
+    {
+     "text": "A TITLE",
+     "size": 42,
+     "dy": -96,
+     "at": 0.1,
+     "whole_in": 0.5
+    }
+   ],
+   "credit": [
+    "a credit line",
+    "a second credit line"
+   ],
+   "credit_at": 1.3,
+   "credit_per": 0.014,
+   "fade": 0.7
+  }
+ }
+}
